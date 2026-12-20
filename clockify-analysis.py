@@ -6,9 +6,9 @@ hours per week by project and by tag in an interactive HTML dashboard
 calendar quarters (or months/years, --period), or terms from a terms file
 such as examples/mit_terms.json (--terms).
 
-    python clockify_analysis.py              # sync new entries, then build the dashboard
-    python clockify_analysis.py --offline    # dashboard from the cache only (0 API calls)
-    python clockify_analysis.py --refresh    # re-download everything
+    python clockify-analysis.py              # sync new entries, then build the dashboard
+    python clockify-analysis.py --offline    # dashboard from the cache only (0 API calls)
+    python clockify-analysis.py --refresh    # re-download everything
 
 API budget (free plan: 30 requests/hour):
   * first run:  1 call for /user + 1 call per 1000 time entries (plus at most
@@ -187,7 +187,7 @@ def get_api_key() -> str:
                  "Run with --offline to use the cache only.")
     if not key:
         sys.exit("No API key in the system keychain. Store it with\n"
-                 "    python3 clockify_analysis.py --store-key\n"
+                 "    python3 clockify-analysis.py --store-key\n"
                  "or run with --offline to use the cache only.")
     print("Using API key from the system keychain")
     return key.strip()

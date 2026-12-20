@@ -22,7 +22,7 @@ pip install -r requirements.txt
 Save your Clockify API key once. Generate it in Clockify under **Profile settings → API**. The prompt hides what you paste:
 
 ```bash
-python3 clockify_analysis.py --store-key
+python3 clockify-analysis.py --store-key
 ```
 
 The key is stored in your system keychain through the [`keyring`](https://pypi.org/project/keyring/) package, under the service name `clockify-api-key`. Which keychain depends on your system:
@@ -36,10 +36,10 @@ The key is never read from or written to a file or an environment variable.
 ## Usage
 
 ```bash
-python3 clockify_analysis.py              # sync new entries, then build the dashboard
-python3 clockify_analysis.py --offline    # build it from the cache only (no API calls)
-python3 clockify_analysis.py --refresh    # re-download everything
-python3 clockify_analysis.py --period month
+python3 clockify-analysis.py              # sync new entries, then build the dashboard
+python3 clockify-analysis.py --offline    # build it from the cache only (no API calls)
+python3 clockify-analysis.py --refresh    # re-download everything
+python3 clockify-analysis.py --period month
 ```
 
 Then open `charts/dashboard.html` in your browser. Rerun the script whenever you want fresh numbers.
