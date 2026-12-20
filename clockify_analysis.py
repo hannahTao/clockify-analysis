@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
 Pull your full Clockify time-tracking history, cache it locally, and chart
-hours per week by project and by tag, one chart per term (January, Spring,
-Summer, Fall; boundaries in TERM_BY_MONTH).
+hours per week by project and by tag, one chart per MIT term (Spring, Summer,
+Fall, January; exact dates in ACADEMIC_TERMS).
 
     python clockify_analysis.py              # sync new entries, then make charts
     python clockify_analysis.py --offline    # charts from the cache only (0 API calls)
@@ -258,20 +258,52 @@ def sync(args, cache: Path) -> pd.DataFrame:
 # --------------------------------------------------------------------------- #
 # Semesters                                                                   #
 # --------------------------------------------------------------------------- #
-# Month -> term. Edit here to move the boundaries.
-TERM_BY_MONTH = {1: "January",
-                 2: "Spring", 3: "Spring", 4: "Spring", 5: "Spring",
-                 6: "Summer", 7: "Summer", 8: "Summer",
-                 9: "Fall", 10: "Fall", 11: "Fall", 12: "Fall"}
-TERM_ORDER = {"January": 0, "Spring": 1, "Summer": 2, "Fall": 3}
-NO_JANUARY_TERM = {2026}   # in these years January counts as part of Spring
+# MIT term dates (registrar.mit.edu). Spring starts on the first day of
+# classes, fall on the day after Labor Day. Each term ends on the last day you
+# logged an entry with the word "final" in its description (e.g. "6.1800 final");
+# if there is none yet, it ends on the registrar's last day of final exams (the
+# third date below). Summer and January (winter break + IAP) are the gaps
+# between terms. Add each new academic year's dates here.
+ACADEMIC_TERMS = [
+    ("Spring", "2026-02-02", "2026-05-20"),
+    ("Fall",   "2026-09-08", "2026-12-18"),   # Labor Day 2026 was Sep 7
+    ("Spring", "2027-02-01", "2027-05-19"),
+]
+FINAL_PATTERN = r"\bfinals?\b"  # "final" or "finals", not "finale"/"finalize"
 
 
-def term_of(day: pd.Timestamp) -> tuple[int, str]:
-    term = TERM_BY_MONTH[day.month]
-    if term == "January" and day.year in NO_JANUARY_TERM:
-        term = "Spring"
-    return day.year, term
+def last_final_day(d: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp) -> pd.Timestamp | None:
+    """Last local day in [start, end] with an entry whose description says 'final'."""
+    days = d["start_local"].dt.normalize()
+    hit = d["description"].str.contains(FINAL_PATTERN, case=False, regex=True, na=False)
+    hits = days[hit & (days >= start) & (days <= end)]
+    return hits.max() if len(hits) else None
+
+
+def build_terms(d: pd.DataFrame) -> list[tuple[str, pd.Timestamp, pd.Timestamp]]:
+    terms, prev_end = [], None
+    for kind, start, reg_end in ACADEMIC_TERMS:
+        start, reg_end = pd.Timestamp(start), pd.Timestamp(reg_end)
+        logged = last_final_day(d, start, reg_end)
+        end = logged if logged is not None else reg_end
+        if prev_end is not None and start > prev_end + pd.Timedelta(days=1):
+            gap = "Summer" if kind == "Fall" else "January"
+            terms.append((f"{gap} {start.year}", prev_end + pd.Timedelta(days=1),
+                          start - pd.Timedelta(days=1)))
+        name = f"{kind} {start.year}"
+        terms.append((name, start, end))
+        if start <= d["start_local"].max():
+            how = "last logged final" if logged is not None else "registrar's last exam day (no final logged)"
+            print(f"  {name} ends {end:%a %b %-d} ({how})")
+        prev_end = end
+    return terms
+
+
+def term_of(day: pd.Timestamp, terms) -> str | None:
+    for name, start, end in terms:
+        if start <= day <= end:
+            return name
+    return None
 
 
 # --------------------------------------------------------------------------- #
@@ -322,13 +354,13 @@ def tag_parts(parts: pd.DataFrame) -> tuple[pd.DataFrame, float]:
 # --------------------------------------------------------------------------- #
 TEXT, TEXT2, GRID = "#191919", "#666666", "#e6e6e6"
 OTHER_GRAY = "#b3b3b3"
-# Projects: bright default palette. Tags: a separate muted/earthy palette so the
-# two breakdowns never look like they share colors. Both orders were checked
-# for colorblind-safe separation between neighboring colors.
-PROJECT_COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600",
-                  "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
-TAG_COLORS = ["#0e8fa3", "#7f9a1a", "#9c3f94", "#b8860b",
-              "#4651c4", "#b5532b", "#4aa3df", "#2e8b57"]
+# Projects in warm "sunset" tones, tags in cool "ocean" tones, so the two
+# breakdowns are easy to tell apart. Each list is used in order: the first
+# color goes to the biggest project/tag of the term.
+PROJECT_COLORS = ["#e76f51", "#f4a261", "#e9c46a", "#b5838d",
+                  "#9c6644", "#d62828", "#ffb4a2", "#6d2e46"]
+TAG_COLORS = ["#1d3557", "#457b9d", "#2a9d8f", "#8ab6d6",
+              "#5e548e", "#3d7c6e", "#a8dadc", "#4f6d7a"]
 TOP_N = 7   # categories with their own color per chart; the rest go to "Other"
 
 
@@ -364,7 +396,7 @@ def color_of(i: int, col: str, palette: list[str]) -> str:
     return OTHER_GRAY if col == "Other" else palette[i]
 
 
-def stacked_weeks(ax, t: pd.DataFrame, title: str, palette: list[str]):
+def stacked_weeks(ax, t: pd.DataFrame, title: str, palette: list[str], xlabels: list[str]):
     import numpy as np
     x = np.arange(len(t))
     bottom = np.zeros(len(t))
@@ -375,7 +407,7 @@ def stacked_weeks(ax, t: pd.DataFrame, title: str, palette: list[str]):
     for xi, v in zip(x, bottom):       # weekly total above each bar
         if v > 0:
             ax.text(xi, v, f"{v:.0f}" if v >= 1 else f"{v:.1f}", ha="center", va="bottom", fontsize=7.5, color=TEXT2)
-    ax.set_xticks(x, [f"{w:%b %-d}" for w in t.index], rotation=45, ha="right", fontsize=8.5)
+    ax.set_xticks(x, xlabels, rotation=45, ha="right", fontsize=8.5)
     ax.set_xlim(-0.6, len(t) - 0.4)
     ax.set_ylim(0, max(bottom.max(), 1) * 1.1)
     ax.grid(axis="x", visible=False)
@@ -383,10 +415,11 @@ def stacked_weeks(ax, t: pd.DataFrame, title: str, palette: list[str]):
     ax.set_title(title)
 
 
-def average_bars(ax, t: pd.DataFrame, palette: list[str]):
+def average_bars(ax, t: pd.DataFrame, palette: list[str], n_weeks: float):
     """Average hours/week per category; same colors and order as the stack,
-    so it doubles as the legend."""
-    avg = t.mean()                       # total over the term / number of weeks
+    so it doubles as the legend. n_weeks = days in the term / 7, so partial
+    weeks at the term's edges don't drag the average down."""
+    avg = t.sum() / n_weeks
     y = range(len(avg))
     ax.barh(list(y), avg.values, height=0.7,
             color=[color_of(i, c, palette) for i, c in enumerate(avg.index)])
@@ -407,19 +440,37 @@ def analyze(df: pd.DataFrame, tz: str, out: Path):
     plt = setup_matplotlib()
     out.mkdir(parents=True, exist_ok=True)
 
-    parts = split_by_day(prepare(df, tz))
-    # A week (Mon-Sun) belongs to the term its Thursday is in, i.e. where most of its days fall.
-    parts["term"] = (parts["week"] + pd.Timedelta(days=3)).map(term_of)
+    d = prepare(df, tz)
+    terms = build_terms(d)
+    parts = split_by_day(d)
+    parts["term"] = parts["day"].map(lambda day: term_of(day, terms))   # each day -> its term
+    last_day = parts["day"].max()
+
+    outside = parts[parts["term"].isna()]
+    if len(outside):
+        print(f"  Note: {outside['hours'].sum():,.0f} h between {outside['day'].min():%Y-%m-%d} and "
+              f"{outside['day'].max():%Y-%m-%d} fall outside ACADEMIC_TERMS; add those dates to chart them.")
     tags_exploded, _ = tag_parts(parts)
 
+    for old in out.glob("weekly_*.png"):       # names depend on the terms; clear stale ones
+        old.unlink()
+
     csv_rows = []
-    for (year, term) in sorted(parts["term"].unique(), key=lambda yt: (yt[0], TERM_ORDER[yt[1]])):
-        label = f"{term} {year}"
-        sem = parts[parts["term"] == (year, term)]
-        weeks = pd.date_range(sem["week"].min(), sem["week"].max(), freq="7D")
+    for label, t_start, t_end in terms:
+        sem = parts[parts["term"] == label]
+        if sem.empty:
+            continue
+        end = min(t_end, last_day)                # a term in progress counts only up to today
+        n_weeks = ((end - t_start).days + 1) / 7
+        weeks = pd.date_range(t_start - pd.Timedelta(days=t_start.dayofweek),
+                              end - pd.Timedelta(days=end.dayofweek), freq="7D")
+        xlabels = []
+        for w in weeks:
+            partial = w < t_start or w + pd.Timedelta(days=6) > end
+            xlabels.append(f"{max(w, t_start):%b %-d}" + ("*" if partial else ""))
 
         proj = weekly_table(sem, "project", weeks)
-        sem_tags = tags_exploded[tags_exploded["term"] == (year, term)]
+        sem_tags = tags_exploded[tags_exploded["term"] == label]
         tag = weekly_table(sem_tags, "tag", weeks) if len(sem_tags) else pd.DataFrame(index=weeks)
         untagged = sem.loc[sem["tags"] == "", "hours"].sum()
 
@@ -431,27 +482,32 @@ def analyze(df: pd.DataFrame, tz: str, out: Path):
             long.insert(0, "term", label)
             csv_rows.append(long)
 
+        span = f"{t_start:%b %-d} – {end:%b %-d}" + (" so far" if end < t_end else "")
         n_tag_panels = 1 if tag.shape[1] else 0
         fig, axes = plt.subplots(1 + n_tag_panels, 2, figsize=(15, 5.2 * (1 + n_tag_panels)),
                                  squeeze=False, gridspec_kw={"width_ratios": [3.3, 1]})
         p_fold = fold_other(proj)
         stacked_weeks(axes[0, 0], p_fold,
-                      f"{label}  ·  hours per week by project  "
-                      f"({sem['hours'].sum():,.0f} h over {len(weeks)} weeks)", PROJECT_COLORS)
-        average_bars(axes[0, 1], p_fold, PROJECT_COLORS)
+                      f"{label} ({span})  ·  hours per week by project  "
+                      f"({sem['hours'].sum():,.0f} h over {n_weeks:.1f} weeks)", PROJECT_COLORS, xlabels)
+        average_bars(axes[0, 1], p_fold, PROJECT_COLORS, n_weeks)
+        notes = []
+        if any(l.endswith("*") for l in xlabels):
+            notes.append("* Partial week: the term starts or ends partway through it.")
         if n_tag_panels:
             t_fold = fold_other(tag)
             stacked_weeks(axes[1, 0], t_fold,
                           f"{label}  ·  hours per week by tag  "
-                          f"(untagged time not shown: {untagged:,.0f} h)", TAG_COLORS)
-            average_bars(axes[1, 1], t_fold, TAG_COLORS)
-            axes[1, 0].text(0, -0.2, "An entry with several tags splits its time evenly between them.",
-                            transform=axes[1, 0].transAxes, fontsize=8, color=TEXT2, va="top")
+                          f"(untagged time not shown: {untagged:,.0f} h)", TAG_COLORS, xlabels)
+            average_bars(axes[1, 1], t_fold, TAG_COLORS, n_weeks)
+            notes.append("An entry with several tags splits its time evenly between them.")
+        axes[-1, 0].text(0, -0.2, "\n".join(notes), transform=axes[-1, 0].transAxes,
+                         fontsize=8, color=TEXT2, va="top")
         fig.tight_layout()
-        path = out / f"weekly_{year}_{TERM_ORDER[term] + 1}_{term.lower()}.png"
+        path = out / f"weekly_{t_start:%Y-%m-%d}_{label.split()[0].lower()}.png"
         fig.savefig(path, dpi=150)
         plt.close(fig)
-        print(f"  {label:<14} {len(weeks):>2} weeks  {sem['hours'].sum():>7,.0f} h  -> {path.name}")
+        print(f"  {label:<13} {span:<22} {n_weeks:>4.1f} wk  {sem['hours'].sum():>7,.0f} h  -> {path.name}")
 
     pd.concat(csv_rows).round(2).to_csv(out / "weekly_hours.csv", index=False)
     print(f"\nCharts and weekly_hours.csv written to {out}")
