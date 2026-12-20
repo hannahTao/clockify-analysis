@@ -1,0 +1,6 @@
+pandas>=2.0
+pyarrow
+matplotlib>=3.7
+requests
+python-dotenv
+keyring
