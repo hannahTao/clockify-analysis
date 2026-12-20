@@ -5,7 +5,6 @@ Downloads your full [Clockify](https://clockify.me) time-tracking history, cache
 The dashboard is a single HTML file you open in your browser. It works offline and nothing is uploaded anywhere. It has:
 
 - **A period picker:** step through your history one period at a time with the arrows or the ← → keys.
-- **Summary numbers:** hours tracked, average per week, days tracked, and your top project.
 - **Hours per week by project:** stacked weekly bars, with an average-per-week chart beside them. Hover a week to see its breakdown; click a project in the side chart to hide or show it.
 - **Hours per week by tag:** the same view for tags.
 - **All periods:** a table of average hours per week for your biggest projects or tags in every period, shaded so trends stand out. Click a period to jump to it.

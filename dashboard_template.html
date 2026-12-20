@@ -19,7 +19,7 @@
     font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   }
   .wrap { max-width: 1480px; margin: 0 auto; padding: 24px 28px 40px; }
-  header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; }
+  header { margin-bottom: 18px; display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; }
   h1 { font-size: 22px; margin: 0 0 2px; letter-spacing: -0.01em; }
   .sub { color: var(--text2); font-size: 13px; }
   .picker { display: flex; align-items: center; gap: 6px; }
@@ -33,15 +33,6 @@
   .icon:disabled { color: #c9c6c0; cursor: default; }
   button:not(:disabled):hover { background: var(--hover); }
   :focus-visible { outline: 2px solid #457b9d; outline-offset: 2px; }
-
-  .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 18px 0 16px; }
-  .tile { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
-  .tile .k { color: var(--text2); font-size: 12.5px; }
-  .tile .v {
-    font-size: 26px; font-weight: 650; margin-top: 2px; font-variant-numeric: tabular-nums;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .tile .s { color: var(--muted); font-size: 12.5px; margin-top: 1px; }
 
   .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
           padding: 16px 18px 12px; margin-bottom: 16px; }
@@ -83,7 +74,6 @@
   @media (max-width: 900px) {
     .wrap { padding: 16px; }
     .row { grid-template-columns: 1fr; }
-    .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     select { min-width: 0; max-width: 60vw; }
   }
 </style>
@@ -102,8 +92,6 @@
       <button class="icon" id="next" aria-label="Next period">&#8250;</button>
     </div>
   </header>
-
-  <section class="tiles" id="tiles" aria-label="Summary"></section>
 
   <section class="card" id="project-card">
     <div class="card-head"><h2>Hours per week by project</h2></div>
@@ -186,32 +174,14 @@
     render();
   }
 
-  // ---- summary tiles ------------------------------------------------------
-  function renderTiles(p) {
-    const avg = p.totalNoBreaks / p.avgWeeks;
-    let top = null;
-    if (p.project) p.project.names.forEach((n, i) => {
-      if (n !== "Other" && (!top || p.project.avg[i] > top.v)) top = { n, v: p.project.avg[i] };
-    });
-    const tiles = [
-      ["Hours tracked", `${fmt(p.total)} h`, `${p.span} · ${fmt(p.nWeeks, 1)} weeks`],
-      ["Average per week", `${fmt(avg, 1)} h`, p.breaks.length ? "excluding breaks" : "all projects"],
-      ["Days tracked", `${p.daysTracked} of ${p.days}`, "days with at least one entry"],
-      ["Top project", top ? top.n : "–", top ? `${fmt(top.v, 1)} h per week` : ""],
-    ];
-    $("tiles").replaceChildren(...tiles.map(([k, v, s]) => {
-      const t = el("div", { class: "tile" });
-      const vv = el("div", { class: "v", title: v }, v);
-      t.append(el("div", { class: "k" }, k), vv, el("div", { class: "s" }, s));
-      return t;
-    }));
-  }
+  // Length of a period, e.g. "15.9 weeks, or 111 days".
+  const length = (p) => `${fmt(p.nWeeks, 1)} weeks, or ${p.days} day${p.days === 1 ? "" : "s"}`;
 
   // ---- weekly stacked bars + average side chart ---------------------------
   function renderSection(kind, p) {
     const b = p[kind], hid = hidden[kind];
     $(kind + "-meta").textContent = kind === "project"
-      ? `${p.label} · ${p.span} · ${fmt(p.total)} h over ${fmt(p.nWeeks, 1)} weeks`
+      ? `${p.label} · ${p.span} · ${length(p)}`
       : `${p.label} · untagged time not shown: ${fmt(p.untagged)} h · an entry with several tags splits its time evenly between them`;
     $(kind + "-row").hidden = !b;
     $(kind + "-empty").hidden = !!b;
@@ -372,7 +342,6 @@
     sel.value = cur;
     $("prev").disabled = cur === 0;
     $("next").disabled = cur === D.periods.length - 1;
-    renderTiles(p);
     renderSection("project", p);
     renderSection("tag", p);
     renderComparison();
