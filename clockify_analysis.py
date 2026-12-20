@@ -269,6 +269,26 @@ ACADEMIC_TERMS = [
     ("Fall",   "2026-09-08", "2026-12-18"),   # Labor Day 2026 was Sep 7
     ("Spring", "2027-02-01", "2027-05-19"),
 ]
+# School breaks (MIT calendar Mon-Fri, padded with the weekends around them).
+# They're shaded on the charts and left out of the averages, so the averages
+# show a typical school week. Add new ones here.
+BREAKS = [
+    ("Spring break", "2026-03-21", "2026-03-29"),   # Mon-Fri Mar 23-27
+    ("Thanksgiving", "2026-11-26", "2026-11-29"),   # Thu-Fri Nov 26-27
+    ("Spring break", "2027-03-20", "2027-03-28"),   # Mon-Fri Mar 22-26
+]
+
+
+def breaks_within(start: pd.Timestamp, end: pd.Timestamp):
+    """Breaks overlapping [start, end], clipped to it: (name, first day, last day)."""
+    out = []
+    for name, b0, b1 in BREAKS:
+        b0, b1 = max(pd.Timestamp(b0), start), min(pd.Timestamp(b1), end)
+        if b0 <= b1:
+            out.append((name, b0, b1))
+    return out
+
+
 FINAL_PATTERN = r"\bfinals?\b"  # "final" or "finals", not "finale"/"finalize"
 
 
@@ -392,11 +412,21 @@ def fold_other(t: pd.DataFrame, n: int = TOP_N) -> pd.DataFrame:
     return top
 
 
+def fold_like(t: pd.DataFrame, cols) -> pd.DataFrame:
+    """Reshape t into the same columns (incl. "Other") as an already-folded table."""
+    named = [c for c in cols if c != "Other"]
+    out = pd.DataFrame({c: t[c] if c in t else 0.0 for c in named}, index=t.index)
+    if "Other" in cols:
+        out["Other"] = t.drop(columns=[c for c in named if c in t]).sum(axis=1)
+    return out
+
+
 def color_of(i: int, col: str, palette: list[str]) -> str:
     return OTHER_GRAY if col == "Other" else palette[i]
 
 
-def stacked_weeks(ax, t: pd.DataFrame, title: str, palette: list[str], xlabels: list[str]):
+def stacked_weeks(ax, t: pd.DataFrame, title: str, palette: list[str], xlabels: list[str],
+                  breaks=()):
     import numpy as np
     x = np.arange(len(t))
     bottom = np.zeros(len(t))
@@ -409,16 +439,23 @@ def stacked_weeks(ax, t: pd.DataFrame, title: str, palette: list[str], xlabels: 
             ax.text(xi, v, f"{v:.0f}" if v >= 1 else f"{v:.1f}", ha="center", va="bottom", fontsize=7.5, color=TEXT2)
     ax.set_xticks(x, xlabels, rotation=45, ha="right", fontsize=8.5)
     ax.set_xlim(-0.6, len(t) - 0.4)
-    ax.set_ylim(0, max(bottom.max(), 1) * 1.1)
+    top = max(bottom.max(), 1) * 1.16
+    ax.set_ylim(0, top)
+    week0 = t.index[0]
+    for name, b0, b1 in breaks:          # shade break days; each bar spans its week
+        x0 = (b0 - week0).days / 7 - 0.5
+        x1 = ((b1 - week0).days + 1) / 7 - 0.5
+        ax.axvspan(x0, x1, color="#ebe7e1", zorder=0, linewidth=0)
+        ax.text((x0 + x1) / 2, top * 0.985, name, ha="center", va="top", fontsize=8, color=TEXT2)
     ax.grid(axis="x", visible=False)
     ax.set_ylabel("Hours")
     ax.set_title(title)
 
 
-def average_bars(ax, t: pd.DataFrame, palette: list[str], n_weeks: float):
+def average_bars(ax, t: pd.DataFrame, palette: list[str], n_weeks: float, title: str):
     """Average hours/week per category; same colors and order as the stack,
-    so it doubles as the legend. n_weeks = days in the term / 7, so partial
-    weeks at the term's edges don't drag the average down."""
+    so it doubles as the legend. n_weeks = days counted / 7, so partial weeks
+    at the term's edges don't drag the average down."""
     avg = t.sum() / n_weeks
     y = range(len(avg))
     ax.barh(list(y), avg.values, height=0.7,
@@ -431,7 +468,7 @@ def average_bars(ax, t: pd.DataFrame, palette: list[str], n_weeks: float):
     ax.grid(axis="y", visible=False)
     ax.tick_params(axis="y", length=0)
     ax.set_xlabel("Hours per week")
-    ax.set_title("Average per week")
+    ax.set_title(title)
 
 
 def analyze(df: pd.DataFrame, tz: str, out: Path):
@@ -462,6 +499,13 @@ def analyze(df: pd.DataFrame, tz: str, out: Path):
             continue
         end = min(t_end, last_day)                # a term in progress counts only up to today
         n_weeks = ((end - t_start).days + 1) / 7
+        brks = breaks_within(t_start, end)
+        break_days = set()
+        for _, b0, b1 in brks:
+            break_days.update(pd.date_range(b0, b1))
+        avg_weeks = n_weeks - len(break_days) / 7   # averages leave break days out
+        sem_nb = sem[~sem["day"].isin(break_days)]
+        avg_title = "Average per week, excl. breaks" if brks else "Average per week"
         weeks = pd.date_range(t_start - pd.Timedelta(days=t_start.dayofweek),
                               end - pd.Timedelta(days=end.dayofweek), freq="7D")
         xlabels = []
@@ -489,17 +533,24 @@ def analyze(df: pd.DataFrame, tz: str, out: Path):
         p_fold = fold_other(proj)
         stacked_weeks(axes[0, 0], p_fold,
                       f"{label} ({span})  ·  hours per week by project  "
-                      f"({sem['hours'].sum():,.0f} h over {n_weeks:.1f} weeks)", PROJECT_COLORS, xlabels)
-        average_bars(axes[0, 1], p_fold, PROJECT_COLORS, n_weeks)
+                      f"({sem['hours'].sum():,.0f} h over {n_weeks:.1f} weeks)", PROJECT_COLORS, xlabels, brks)
+        average_bars(axes[0, 1], fold_like(weekly_table(sem_nb, "project", weeks), p_fold.columns),
+                     PROJECT_COLORS, avg_weeks, avg_title)
         notes = []
         if any(l.endswith("*") for l in xlabels):
             notes.append("* Partial week: the term starts or ends partway through it.")
+        for name, b0, b1 in brks:
+            hrs = sem.loc[sem["day"].between(b0, b1), "hours"].sum()
+            notes.append(f"Shaded: {name} ({b0:%b %-d} – {b1:%b %-d}, {hrs:,.0f} h), "
+                         "left out of the averages.")
         if n_tag_panels:
             t_fold = fold_other(tag)
             stacked_weeks(axes[1, 0], t_fold,
                           f"{label}  ·  hours per week by tag  "
-                          f"(untagged time not shown: {untagged:,.0f} h)", TAG_COLORS, xlabels)
-            average_bars(axes[1, 1], t_fold, TAG_COLORS, n_weeks)
+                          f"(untagged time not shown: {untagged:,.0f} h)", TAG_COLORS, xlabels, brks)
+            sem_tags_nb = sem_tags[~sem_tags["day"].isin(break_days)]
+            average_bars(axes[1, 1], fold_like(weekly_table(sem_tags_nb, "tag", weeks), t_fold.columns),
+                         TAG_COLORS, avg_weeks, avg_title)
             notes.append("An entry with several tags splits its time evenly between them.")
         axes[-1, 0].text(0, -0.2, "\n".join(notes), transform=axes[-1, 0].transAxes,
                          fontsize=8, color=TEXT2, va="top")
