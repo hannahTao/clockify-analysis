@@ -1,29 +1,35 @@
 # Clockify time-tracking analysis
 
-Downloads your full [Clockify](https://clockify.me) time-tracking history, caches it locally, and charts **hours per week by project and by tag for each school term** (MIT calendar: Spring, Summer, Fall, January).
+Downloads your full [Clockify](https://clockify.me) time-tracking history, caches it locally, and charts **hours per week by project and by tag**. It works with a free Clockify account and stays within the free plan's API limit.
 
-Each term gets one figure with two panels:
+The history is split into **periods**, and each period gets one figure with two panels:
 
 - **Hours per week by project**: stacked weekly bars, plus a side chart of the average hours per week on each project.
 - **Hours per week by tag**: the same view for tags.
 
-School breaks are shaded, and partial weeks at a term's edges are marked with `*`.
+By default the periods are **calendar quarters**. You can choose months or years instead, or define your own periods, such as school terms, in a small JSON file. Breaks you list are shaded, and partial weeks at a period's edges are marked with `*`.
 
 ## Setup
 
-Requires Python 3.9+ on macOS (the API key is kept in the macOS Keychain).
+Requires Python 3.9+ on macOS, Windows or Linux.
 
 ```bash
 pip install -r requirements.txt
 ```
 
-Save your Clockify API key to the Keychain once. Generate it in Clockify under **Profile settings → API**. The prompt hides what you paste:
+Save your Clockify API key once. Generate it in Clockify under **Profile settings → API**. The prompt hides what you paste:
 
 ```bash
 python3 clockify_analysis.py --store-key
 ```
 
-The key is read only from the Keychain (service `clockify-api-key`). It is never read from or written to a file or an environment variable. The first run may show a macOS prompt asking to let Python use the Keychain item; choose **Always Allow** to avoid being asked every run.
+The key is stored in your system keychain through the [`keyring`](https://pypi.org/project/keyring/) package, under the service name `clockify-api-key`. Which keychain depends on your system:
+
+- **macOS:** the Keychain. The first run may ask whether Python can use the item; choose **Always Allow** to avoid being asked every run.
+- **Windows:** Credential Manager.
+- **Linux:** a Secret Service keyring, such as GNOME Keyring or KWallet, which must be running.
+
+The key is never read from or written to a file or an environment variable.
 
 ## Usage
 
@@ -31,13 +37,17 @@ The key is read only from the Keychain (service `clockify-api-key`). It is never
 python3 clockify_analysis.py              # sync new entries, then make charts
 python3 clockify_analysis.py --offline    # charts from the cache only (no API calls)
 python3 clockify_analysis.py --refresh    # re-download everything
+python3 clockify_analysis.py --period month
 ```
 
 | Option | What it does |
 |---|---|
-| `--store-key` | Prompt for your API key, save it to the Keychain, and exit |
+| `--store-key` | Prompt for your API key, save it to the system keychain, and exit |
 | `--offline` | Skip the API and use the cached entries |
 | `--refresh` | Ignore the cache and download the full history again |
+| `--period quarter\|month\|year` | Calendar period to chart by (default `quarter`) wherever no term is defined |
+| `--terms FILE` | JSON file of terms and breaks (default: `terms.json` next to the script, if it exists) |
+| `--workspace NAME_OR_ID` | Analyze a different workspace than your active one. Remembered for later runs |
 | `--since YYYY-MM-DD` | On a full download, only fetch entries from this date |
 | `--overlap-days N` | On an incremental sync, re-fetch the last N days to pick up edits (default 7) |
 | `--budget N` | Max API requests per rolling hour (default 28) |
@@ -51,6 +61,7 @@ Clockify's free plan allows **30 API requests per hour**. The script keeps the n
 
 - **First run:** 1 call to look up your user and workspace, plus 1 call per 1,000 time entries.
 - **Later runs:** usually 1 call. Only entries since the last sync are fetched, plus a 7-day overlap to catch edits and deletions.
+- **Switching workspaces:** 1 extra call, then that workspace's history is downloaded.
 - **Budget:** every request is logged in `cache/request_log.json`, and the script waits rather than go over the hourly budget.
 
 Entries come from Clockify's time-entries endpoint, not the Reports API. On the free plan the Reports API refuses long date ranges.
@@ -59,41 +70,54 @@ Entries come from Clockify's time-entries endpoint, not the Reports API. On the 
 
 Charts go to `charts/`:
 
-- `weekly_<term start>_<term>.png`: one figure per term, e.g. `weekly_2026-09-08_fall.png`
-- `weekly_hours.csv`: hours for every term, week, project and tag behind the charts
+- `weekly_<period start>_<period>.png`: one figure per period, e.g. `weekly_2026-04-01_2026_q2.png` or `weekly_2026-09-08_fall_2026.png`
+- `weekly_hours.csv`: hours for every period, week, project and tag behind the charts
 
 The downloaded entries are cached in `cache/time_entries.parquet`. Load them with `pandas.read_parquet` for your own analysis.
 
-`cache/` and `charts/` contain your personal time data and are excluded by `.gitignore`.
+`cache/`, `charts/` and `terms.json` are personal and excluded by `.gitignore`.
 
-## How terms, breaks and averages work
+## Charting by your own terms
 
-### Terms
+To chart by school terms or any periods of your own, create `terms.json` next to the script, or pass `--terms path/to/file.json`. [`examples/mit_terms.json`](examples/mit_terms.json) is a complete example for the MIT 2026–27 calendar:
 
-Term dates are set in `ACADEMIC_TERMS` in the "Semesters" section of `clockify_analysis.py`:
+```json
+{
+  "terms": [
+    {"name": "Spring", "start": "2026-02-02", "end": "2026-05-20"},
+    {"name": "Fall",   "start": "2026-09-08", "end": "2026-12-18"}
+  ],
+  "gap_names": {"Fall": "Summer", "Spring": "January"},
+  "end_marker": "\\bfinals?\\b",
+  "breaks": [
+    {"name": "Spring break", "start": "2026-03-21", "end": "2026-03-29"},
+    {"name": "Thanksgiving", "start": "2026-11-26", "end": "2026-11-29"}
+  ]
+}
+```
 
-- **Spring** starts on the first day of classes.
-- **Fall** starts the day after Labor Day.
-- **Each term ends** on the last day you logged an entry whose description contains the word "final" (e.g. `6.1800 final`). If there's none yet, it ends on the registrar's last day of final exams.
-- **Summer and January** fill the gaps. January covers winter break plus IAP.
-- **Each day** is assigned to the term it falls in, so a week that crosses a boundary is split between two terms.
+- **`terms`** (required): each term gets its own chart, labeled with its name and start year, e.g. "Fall 2026". Terms can't overlap.
+- **Gaps between terms** get their own charts too.
+- **`gap_names`** (optional): names a gap after the term that follows it. With the example above, the gap before Fall is "Summer 2026" and the gap before Spring is "January 2027". Unnamed gaps are called "Between terms".
+- **`end_marker`** (optional): a regular expression. If set, a term ends on the last day, between its start and `end`, that you logged an entry whose description matches it (case-insensitive). The example ends terms on your last "final" entry, e.g. `6.1800 final`. If nothing matches yet, the term ends on `end`.
+- **`breaks`** (optional): shaded on the charts and left out of the averages, so averages show a typical week.
+- **Outside the terms:** dates before the first term or after the last one are charted by calendar period (`--period`).
 
-Add each new academic year's dates to `ACADEMIC_TERMS`. If you've logged time outside every listed term, the script tells you how many hours aren't charted.
+Each day is assigned to the period it falls in, so a week that crosses a boundary is split between two periods.
 
-### Breaks
-
-Breaks are listed in `BREAKS`: spring break and Thanksgiving, padded with the weekends around them. They're shaded on the weekly charts and left out of the averages, so the averages show a typical school week.
+## How the charts work
 
 ### Averages
 
-**Average per week** = a project's (or tag's) hours in the term outside breaks ÷ (the term's non-break days ÷ 7).
+**Average per week** = a project's (or tag's) hours in the period outside breaks ÷ (the period's non-break days ÷ 7).
 
-- **Partial weeks** at a term's edges don't drag the average down, because it's based on days, not bars.
-- **A term in progress** counts only up to the latest logged day.
+- **Partial weeks** at a period's edges don't drag the average down, because it's based on days, not bars.
+- **A period in progress** counts only up to the latest logged day.
 
 ### Projects and tags
 
-- Each chart shows the **7 biggest projects or tags** for that term, ranked by break-free hours. The rest are grouped as "Other".
+- Each chart shows the **7 biggest projects or tags** for that period, ranked by break-free hours. The rest are grouped as "Other".
 - An entry with **several tags** splits its time evenly between them, so stacked bars add up to real hours.
 - **Untagged time** is left off the tag panel; its total appears in the panel title.
-- **Colors:** projects use a warm palette and tags a cool one (`PROJECT_COLORS` and `TAG_COLORS`). Colors are assigned in ranking order.
+- **Colors:** projects use a warm palette and tags a cool one (`PROJECT_COLORS` and `TAG_COLORS` in the script). Colors are assigned in ranking order.
+- **Long periods** (more than 30 weeks, e.g. `--period year`) get a wider figure, with every other week labeled.

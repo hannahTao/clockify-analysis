@@ -1,0 +1,15 @@
+{
+  "_about": "MIT academic calendar 2026-27. Copy to terms.json (next to clockify_analysis.py) and edit. Spring starts on the first day of classes, fall the day after Labor Day; each term ends on the last day an entry description says 'final' (end_marker), else on the registrar's last day of final exams. Breaks are padded with the surrounding weekends.",
+  "terms": [
+    {"name": "Spring", "start": "2026-02-02", "end": "2026-05-20"},
+    {"name": "Fall",   "start": "2026-09-08", "end": "2026-12-18"},
+    {"name": "Spring", "start": "2027-02-01", "end": "2027-05-19"}
+  ],
+  "gap_names": {"Fall": "Summer", "Spring": "January"},
+  "end_marker": "\\bfinals?\\b",
+  "breaks": [
+    {"name": "Spring break", "start": "2026-03-21", "end": "2026-03-29"},
+    {"name": "Thanksgiving", "start": "2026-11-26", "end": "2026-11-29"},
+    {"name": "Spring break", "start": "2027-03-20", "end": "2027-03-28"}
+  ]
+}

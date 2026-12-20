@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """
 Pull your full Clockify time-tracking history, cache it locally, and chart
-hours per week by project and by tag, one chart per MIT term (Spring, Summer,
-Fall, January; exact dates in ACADEMIC_TERMS).
+hours per week by project and by tag. Charts are made per calendar quarter
+(or month/year, --period), or per term from a terms file such as
+examples/mit_terms.json (--terms).
 
     python clockify_analysis.py              # sync new entries, then make charts
     python clockify_analysis.py --offline    # charts from the cache only (0 API calls)
@@ -13,8 +14,9 @@ API budget (free plan: 30 requests/hour):
     one more to confirm the last page)
   * later runs: usually 1 call (the user/workspace IDs are cached; only the
     window since the last sync, plus a small overlap, is fetched)
-API key: read only from the macOS Keychain (save it once with --store-key).
-It is never read from or written to a file.
+API key: read only from your system keychain (macOS Keychain, Windows
+Credential Manager or a Linux Secret Service keyring), via `keyring`. Save it
+once with --store-key; it is never read from or written to a file.
 
 Every request is logged in cache/request_log.json and the script pauses rather
 than go over the hourly limit.
@@ -23,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import time
 from datetime import datetime, timedelta, timezone
@@ -172,19 +175,20 @@ def _keychain_account() -> str:
 
 
 def get_api_key() -> str:
-    """Read the API key from the macOS Keychain (via `keyring`). No file or
+    """Read the API key from the system keychain (via `keyring`). No file or
     environment-variable fallback, so the key never sits in plain text."""
     try:
         import keyring
         key = keyring.get_password(KEYCHAIN_SERVICE, _keychain_account())
     except Exception as exc:  # keyring missing, Keychain locked, access denied...
-        sys.exit(f"Couldn't read the Keychain ({type(exc).__name__}: {exc}). "
+        sys.exit(f"Couldn't read the system keychain ({type(exc).__name__}: {exc}). On Linux, "
+                 "a Secret Service keyring (e.g. GNOME Keyring or KWallet) must be running. "
                  "Run with --offline to use the cache only.")
     if not key:
-        sys.exit("No API key in the Keychain. Store it with\n"
+        sys.exit("No API key in the system keychain. Store it with\n"
                  "    python3 clockify_analysis.py --store-key\n"
                  "or run with --offline to use the cache only.")
-    print("Using API key from the Keychain")
+    print("Using API key from the system keychain")
     return key.strip()
 
 
@@ -194,8 +198,11 @@ def store_api_key() -> None:
     key = getpass.getpass("Paste your Clockify API key (input hidden): ").strip()
     if not key:
         sys.exit("No key entered; nothing stored.")
-    keyring.set_password(KEYCHAIN_SERVICE, _keychain_account(), key)
-    print(f"Saved to the macOS Keychain (service '{KEYCHAIN_SERVICE}').")
+    try:
+        keyring.set_password(KEYCHAIN_SERVICE, _keychain_account(), key)
+    except Exception as exc:
+        sys.exit(f"Couldn't save to the system keychain ({type(exc).__name__}: {exc}).")
+    print(f"Saved to the system keychain ({keyring.get_keyring().name}, service '{KEYCHAIN_SERVICE}').")
 
 
 def sync(args, cache: Path) -> pd.DataFrame:
@@ -215,9 +222,28 @@ def sync(args, cache: Path) -> pd.DataFrame:
         u = api_call(session, limiter, "GET", f"{API_BASE}/user").json()
         meta.update({
             "user_id": u["id"],
-            "workspace_id": u.get("activeWorkspace") or u["defaultWorkspace"],
+            "workspace_id": meta.get("workspace_id") if args.workspace else
+                            (u.get("activeWorkspace") or u["defaultWorkspace"]),
             "time_zone": (u.get("settings") or {}).get("timeZone") or "UTC",
         })
+        if not args.workspace:
+            meta.pop("workspace_name", None)   # back to the active workspace
+        meta_path.write_text(json.dumps(meta, indent=2))
+
+    if args.workspace and args.workspace not in (meta.get("workspace_id"), meta.get("workspace_name")):
+        # 1 extra call, only when switching: look the workspace up by ID or name.
+        spaces = api_call(session, limiter, "GET", f"{API_BASE}/workspaces").json()
+        want = args.workspace.casefold()
+        match = [w for w in spaces if w["id"] == args.workspace or w["name"].casefold() == want]
+        if not match:
+            names = ", ".join(f"{w['name']!r}" for w in spaces)
+            sys.exit(f"No workspace {args.workspace!r}. Yours: {names}")
+        ws = match[0]
+        if ws["id"] != meta.get("workspace_id"):
+            print(f"Switching to workspace {ws['name']!r}; re-downloading its history.")
+            cached = to_frame([])          # cached entries belong to the old workspace
+            meta.pop("fetched_through", None)
+        meta.update({"workspace_id": ws["id"], "workspace_name": ws["name"]})
         meta_path.write_text(json.dumps(meta, indent=2))
 
     fetcher = Fetcher(session, limiter, meta)
@@ -248,67 +274,118 @@ def sync(args, cache: Path) -> pd.DataFrame:
 
 
 # --------------------------------------------------------------------------- #
-# Semesters                                                                   #
+# Periods: terms from a config file, calendar periods everywhere else          #
 # --------------------------------------------------------------------------- #
-# MIT term dates (registrar.mit.edu). Spring starts on the first day of
-# classes, fall on the day after Labor Day. Each term ends on the last day you
-# logged an entry with the word "final" in its description (e.g. "6.1800 final");
-# if there is none yet, it ends on the registrar's last day of final exams (the
-# third date below). Summer and January (winter break + IAP) are the gaps
-# between terms. Add each new academic year's dates here.
-ACADEMIC_TERMS = [
-    ("Spring", "2026-02-02", "2026-05-20"),
-    ("Fall",   "2026-09-08", "2026-12-18"),   # Labor Day 2026 was Sep 7
-    ("Spring", "2027-02-01", "2027-05-19"),
-]
-# School breaks (MIT calendar Mon-Fri, padded with the weekends around them).
-# They're shaded on the charts and left out of the averages, so the averages
-# show a typical school week. Add new ones here.
-BREAKS = [
-    ("Spring break", "2026-03-21", "2026-03-29"),   # Mon-Fri Mar 23-27
-    ("Thanksgiving", "2026-11-26", "2026-11-29"),   # Thu-Fri Nov 26-27
-    ("Spring break", "2027-03-20", "2027-03-28"),   # Mon-Fri Mar 22-26
-]
+# Without a terms file, the history is charted by calendar quarter (or month or
+# year, see --period). With one (default: terms.json next to this script; see
+# examples/mit_terms.json), each configured term gets its own chart, the gaps
+# between terms get their own charts, and dates outside the configured range
+# fall back to calendar periods. Format:
+#
+#   {
+#     "terms":  [{"name": "Spring", "start": "2026-02-02", "end": "2026-05-20"}, ...],
+#     "gap_names": {"Fall": "Summer", "Spring": "January"},   # optional
+#     "end_marker": "\\bfinals?\\b",                         # optional
+#     "breaks": [{"name": "Spring break", "start": "2026-03-21", "end": "2026-03-29"}]
+#   }
+#
+# gap_names names the gap before a term after that term's name (default
+#   "Between terms"). end_marker is a regex: if set, a term ends on the last
+#   day an entry description matches it (e.g. "6.1800 final"), else on "end".
+# Breaks are shaded on the charts and left out of the averages.
+
+PERIOD_FREQ = {"quarter": "Q", "month": "M", "year": "Y"}
 
 
-def breaks_within(start: pd.Timestamp, end: pd.Timestamp):
+def load_terms_config(path: Path | None) -> dict | None:
+    if path is None or not path.exists():
+        return None
+    try:
+        cfg = json.loads(path.read_text())
+    except json.JSONDecodeError as exc:
+        sys.exit(f"{path} is not valid JSON: {exc}")
+    def dates(items, what):
+        out = []
+        for i, it in enumerate(items):
+            try:
+                st, en = pd.Timestamp(it["start"]), pd.Timestamp(it["end"])
+                name = str(it["name"])
+            except (KeyError, ValueError, TypeError) as exc:
+                sys.exit(f"{path}: {what} #{i + 1} needs name, start and end (YYYY-MM-DD): {exc}")
+            if en < st:
+                sys.exit(f"{path}: {what} '{name}' ends before it starts")
+            out.append((name, st, en))
+        return sorted(out, key=lambda t: t[1])
+    cfg["terms"] = dates(cfg.get("terms", []), "term")
+    cfg["breaks"] = dates(cfg.get("breaks", []), "break")
+    for (n1, _, e1), (n2, s2, _) in zip(cfg["terms"], cfg["terms"][1:]):
+        if s2 <= e1:
+            sys.exit(f"{path}: terms '{n1}' and '{n2}' overlap")
+    print(f"Using terms from {path} ({len(cfg['terms'])} terms, {len(cfg['breaks'])} breaks)")
+    return cfg
+
+
+def breaks_within(start: pd.Timestamp, end: pd.Timestamp, breaks):
     """Breaks overlapping [start, end], clipped to it: (name, first day, last day)."""
     out = []
-    for name, b0, b1 in BREAKS:
-        b0, b1 = max(pd.Timestamp(b0), start), min(pd.Timestamp(b1), end)
+    for name, b0, b1 in breaks:
+        b0, b1 = max(b0, start), min(b1, end)
         if b0 <= b1:
             out.append((name, b0, b1))
     return out
 
 
-FINAL_PATTERN = r"\bfinals?\b"  # "final" or "finals", not "finale"/"finalize"
-
-
-def last_final_day(d: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp) -> pd.Timestamp | None:
-    """Last local day in [start, end] with an entry whose description says 'final'."""
+def last_marker_day(d: pd.DataFrame, pattern: str, start, end) -> pd.Timestamp | None:
+    """Last local day in [start, end] with an entry whose description matches pattern."""
     days = d["start_local"].dt.normalize()
-    hit = d["description"].str.contains(FINAL_PATTERN, case=False, regex=True, na=False)
+    hit = d["description"].str.contains(pattern, case=False, regex=True, na=False)
     hits = days[hit & (days >= start) & (days <= end)]
     return hits.max() if len(hits) else None
 
 
-def build_terms(d: pd.DataFrame) -> list[tuple[str, pd.Timestamp, pd.Timestamp]]:
-    terms, prev_end = [], None
-    for kind, start, reg_end in ACADEMIC_TERMS:
-        start, reg_end = pd.Timestamp(start), pd.Timestamp(reg_end)
-        logged = last_final_day(d, start, reg_end)
-        end = logged if logged is not None else reg_end
-        if prev_end is not None and start > prev_end + pd.Timedelta(days=1):
-            gap = "Summer" if kind == "Fall" else "January"
-            terms.append((f"{gap} {start.year}", prev_end + pd.Timedelta(days=1),
-                          start - pd.Timedelta(days=1)))
-        name = f"{kind} {start.year}"
-        terms.append((name, start, end))
-        if start <= d["start_local"].max():
-            how = "last logged final" if logged is not None else "registrar's last exam day (no final logged)"
-            print(f"  {name} ends {end:%a %b %-d} ({how})")
-        prev_end = end
-    return terms
+def calendar_periods(lo: pd.Timestamp, hi: pd.Timestamp, period: str):
+    """Calendar quarters/months/years covering [lo, hi], clipped to it."""
+    out = []
+    for p in pd.period_range(lo, hi, freq=PERIOD_FREQ[period]):
+        start = max(p.start_time.normalize(), lo)
+        end = min(p.end_time.normalize(), hi)
+        label = {"quarter": f"{p.year} Q{p.quarter}",
+                 "month": f"{p.start_time:%b %Y}",
+                 "year": f"{p.year}"}[period]
+        out.append((label, start, end))
+    return out
+
+
+def build_periods(d: pd.DataFrame, cfg: dict | None, period: str, first_day, last_day):
+    """Charting periods covering every day from first_day to last_day."""
+    terms = []
+    if cfg and cfg["terms"]:
+        gap_names = cfg.get("gap_names") or {}
+        marker = cfg.get("end_marker")
+        prev_end = None
+        for name, start, end in cfg["terms"]:
+            if marker:
+                logged = last_marker_day(d, marker, start, end)
+                if start <= last_day:
+                    how = (f"last entry matching end_marker" if logged is not None
+                           else "configured end (no end_marker entry logged)")
+                    print(f"  {name} {start.year} ends {(logged or end):%a %b %-d, %Y} ({how})")
+                end = logged if logged is not None else end
+            if prev_end is not None and start > prev_end + pd.Timedelta(days=1):
+                gap = gap_names.get(name, "Between terms")
+                terms.append((f"{gap} {start.year}", prev_end + pd.Timedelta(days=1),
+                              start - pd.Timedelta(days=1)))
+            terms.append((f"{name} {start.year}", start, end))
+            prev_end = end
+        lo, hi = terms[0][1], terms[-1][2]
+        if first_day < lo:
+            terms = calendar_periods(first_day, lo - pd.Timedelta(days=1), period) + terms
+        if last_day > hi:
+            terms += calendar_periods(hi + pd.Timedelta(days=1), last_day, period)
+    else:
+        terms = calendar_periods(first_day, last_day, period)
+    # Keep only periods that overlap the data.
+    return [t for t in terms if t[1] <= last_day and t[2] >= first_day]
 
 
 def term_of(day: pd.Timestamp, terms) -> str | None:
@@ -433,7 +510,8 @@ def stacked_weeks(ax, t: pd.DataFrame, title: str, palette: list[str], xlabels: 
     for xi, v in zip(x, bottom):       # weekly total above each bar
         if v > 0:
             ax.text(xi, v, f"{v:.0f}" if v >= 1 else f"{v:.1f}", ha="center", va="bottom", fontsize=7.5, color=TEXT2)
-    ax.set_xticks(x, xlabels, rotation=45, ha="right", fontsize=8.5)
+    step = 2 if len(t) > 30 else 1     # long periods (e.g. a year): label every other week
+    ax.set_xticks(x[::step], xlabels[::step], rotation=45, ha="right", fontsize=8.5)
     ax.set_xlim(-0.6, len(t) - 0.4)
     top = max(bottom.max(), 1) * 1.16
     ax.set_ylim(0, top)
@@ -467,22 +545,21 @@ def average_bars(ax, t: pd.DataFrame, palette: list[str], n_weeks: float, title:
     ax.set_title(title)
 
 
-def analyze(df: pd.DataFrame, tz: str, out: Path):
+def analyze(df: pd.DataFrame, tz: str, out: Path, cfg: dict | None = None, period: str = "quarter"):
     if df.empty:
         sys.exit("No time entries to analyze.")
     plt = setup_matplotlib()
     out.mkdir(parents=True, exist_ok=True)
 
     d = prepare(df, tz)
-    terms = build_terms(d)
     parts = split_by_day(d)
-    parts["term"] = parts["day"].map(lambda day: term_of(day, terms))   # each day -> its term
-    last_day = parts["day"].max()
+    first_day, last_day = parts["day"].min(), parts["day"].max()
+    if cfg is None:
+        print(f"No terms file; charting by calendar {period}.")
+    terms = build_periods(d, cfg, period, first_day, last_day)
+    breaks = cfg["breaks"] if cfg else []
+    parts["term"] = parts["day"].map(lambda day: term_of(day, terms))   # each day -> its period
 
-    outside = parts[parts["term"].isna()]
-    if len(outside):
-        print(f"  Note: {outside['hours'].sum():,.0f} h between {outside['day'].min():%Y-%m-%d} and "
-              f"{outside['day'].max():%Y-%m-%d} fall outside ACADEMIC_TERMS; add those dates to chart them.")
     tags_exploded, _ = tag_parts(parts)
 
     for old in out.glob("weekly_*.png"):       # names depend on the terms; clear stale ones
@@ -495,7 +572,7 @@ def analyze(df: pd.DataFrame, tz: str, out: Path):
             continue
         end = min(t_end, last_day)                # a term in progress counts only up to today
         n_weeks = ((end - t_start).days + 1) / 7
-        brks = breaks_within(t_start, end)
+        brks = breaks_within(t_start, end, breaks)
         break_days = set()
         for _, b0, b1 in brks:
             break_days.update(pd.date_range(b0, b1))
@@ -524,8 +601,9 @@ def analyze(df: pd.DataFrame, tz: str, out: Path):
 
         span = f"{t_start:%b %-d} – {end:%b %-d}" + (" so far" if end < t_end else "")
         n_tag_panels = 1 if tag.shape[1] else 0
-        fig, axes = plt.subplots(1 + n_tag_panels, 2, figsize=(15, 5.2 * (1 + n_tag_panels)),
-                                 squeeze=False, gridspec_kw={"width_ratios": [3.3, 1]})
+        fig_w = max(15, 4.5 + 0.27 * len(weeks))   # widen for long periods
+        fig, axes = plt.subplots(1 + n_tag_panels, 2, figsize=(fig_w, 5.2 * (1 + n_tag_panels)),
+                                 squeeze=False, gridspec_kw={"width_ratios": [(fig_w - 3.5) / 3.5, 1]})
         proj_nb = weekly_table(sem_nb, "project", weeks)
         p_fold = fold_other(proj, rank=proj_nb.sum())
         stacked_weeks(axes[0, 0], p_fold,
@@ -553,7 +631,8 @@ def analyze(df: pd.DataFrame, tz: str, out: Path):
         axes[-1, 0].text(0, -0.2, "\n".join(notes), transform=axes[-1, 0].transAxes,
                          fontsize=8, color=TEXT2, va="top")
         fig.tight_layout()
-        path = out / f"weekly_{t_start:%Y-%m-%d}_{label.split()[0].lower()}.png"
+        slug = re.sub(r"[^a-z0-9]+", "_", label.lower()).strip("_")
+        path = out / f"weekly_{t_start:%Y-%m-%d}_{slug}.png"
         fig.savefig(path, dpi=150)
         plt.close(fig)
         print(f"  {label:<13} {span:<22} {n_weeks:>4.1f} wk  {sem['hours'].sum():>7,.0f} h  -> {path.name}")
@@ -566,7 +645,7 @@ def analyze(df: pd.DataFrame, tz: str, out: Path):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--store-key", action="store_true",
-                   help="prompt for your API key, save it to the macOS Keychain, and exit")
+                   help="prompt for your API key, save it to the system keychain, and exit")
     p.add_argument("--offline", action="store_true", help="skip the API; use the cache only")
     p.add_argument("--refresh", action="store_true", help="ignore the cache and re-download everything")
     p.add_argument("--since", help="only download entries from this date (YYYY-MM-DD); default: all")
@@ -575,7 +654,15 @@ def main():
     p.add_argument("--budget", type=int, default=28,
                    help="max requests per rolling hour (free plan allows 30; default 28 for headroom)")
     p.add_argument("--no-wait", action="store_true", help="exit instead of sleeping when the budget is used")
+    p.add_argument("--workspace", help="workspace name or ID to analyze (default: your active "
+                                       "workspace); remembered for later runs")
     p.add_argument("--tz", help="IANA time zone for charts (default: your Clockify setting)")
+    p.add_argument("--terms", type=Path, default=HERE / "terms.json",
+                   help="JSON file of terms and breaks to chart by (default: terms.json next to "
+                        "this script, if present; see examples/mit_terms.json)")
+    p.add_argument("--period", choices=sorted(PERIOD_FREQ), default="quarter",
+                   help="calendar period for dates no term covers, or for everything when "
+                        "there's no terms file (default: quarter)")
     p.add_argument("--cache-dir", type=Path, default=HERE / "cache")
     p.add_argument("--out-dir", type=Path, default=HERE / "charts")
     args = p.parse_args()
@@ -593,7 +680,7 @@ def main():
     meta_path = args.cache_dir / "meta.json"
     meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
     tz = args.tz or meta.get("time_zone") or "UTC"
-    analyze(df, tz, args.out_dir)
+    analyze(df, tz, args.out_dir, load_terms_config(args.terms), args.period)
 
 
 if __name__ == "__main__":
