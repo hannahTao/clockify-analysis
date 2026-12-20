@@ -63,12 +63,13 @@
   .seg button[aria-pressed="true"] { background: var(--text); color: #fff; }
   table.heat { width: 100%; }
   table.heat td { min-width: 72px; }
+  table.heat .name { text-align: left; }
+  table.heat .rank { color: var(--muted); width: 1%; padding-right: 2px; }
   table.heat th.col { cursor: pointer; text-align: right; }
   table.heat th.col:hover { color: var(--text); }
   table.heat th.col .span { display: block; font-weight: 400; color: var(--muted); font-size: 11px; }
   table.heat .cur { box-shadow: inset 2px 0 0 var(--text), inset -2px 0 0 var(--text); }
   table.heat thead .cur { color: var(--text); box-shadow: inset 2px 2px 0 var(--text), inset -2px 0 0 var(--text); }
-  table.heat tr.total td { font-weight: 600; }
   footer { color: var(--muted); font-size: 12px; margin-top: 8px; }
 
   @media (max-width: 900px) {
@@ -153,7 +154,9 @@
   };
   const CFG = { displayModeBar: false, responsive: true };
   const FONT = { family: getComputedStyle(document.body).fontFamily, size: 12, color: "#666" };
-  const HEAT = { project: [231, 111, 81], tag: [69, 123, 157] };   // one hue per kind
+  // Shading for the all-periods table: a leaf green that none of the project
+  // (warm) or tag (cool blue/teal) colors resemble.
+  const HEAT = [106, 153, 78];
   const hidden = { project: new Set(), tag: new Set() };            // by name, kept across periods
   let cur = D.default, cmpKind = "project";
 
@@ -294,9 +297,9 @@
   function renderComparison() {
     const rows = D.comparison[cmpKind];
     const max = Math.max(0.1, ...rows.flatMap((r) => r.values));
-    const [r, g, bl] = HEAT[cmpKind];
+    const [r, g, bl] = HEAT;
     const t = el("table", { class: "heat" }), thead = el("thead"), hr = el("tr"), body = el("tbody");
-    hr.append(el("th", {}, cmpKind === "project" ? "Project" : "Tag"));
+    hr.append(el("th", { class: "rank" }, "#"), el("th", { class: "name" }, cmpKind === "project" ? "Project" : "Tag"));
     D.periods.forEach((p, i) => {
       const th = el("th", { class: "col" + (i === cur ? " cur" : ""), title: "Show " + p.label, tabindex: "0" });
       th.append(document.createTextNode(p.label), el("span", { class: "span" }, p.span));
@@ -305,15 +308,9 @@
       hr.append(th);
     });
     thead.append(hr);
-    if (cmpKind === "project") {
-      const tr = el("tr", { class: "total" });
-      tr.append(el("td", {}, "All tracked time"),
-                ...D.comparison.total.map((v, i) => el("td", { class: i === cur ? "cur" : "" }, fmt(v, 1))));
-      body.append(tr);
-    }
-    for (const row of rows) {
+    rows.forEach((row, k) => {
       const tr = el("tr");
-      tr.append(el("td", {}, row.name));
+      tr.append(el("td", { class: "rank" }, String(k + 1)), el("td", { class: "name" }, row.name));
       row.values.forEach((v, i) => {
         const td = el("td", { class: i === cur ? "cur" : "" }, v >= 0.05 ? fmt(v, 1) : "–");
         if (v >= 0.05) {
@@ -324,12 +321,12 @@
         tr.append(td);
       });
       body.append(tr);
-    }
+    });
     t.append(thead, body);
     $("cmp-table").replaceChildren(t);
     $("cmp-meta").textContent =
-      `Your ${rows.length} biggest ${cmpKind === "project" ? "projects" : "tags"} overall, excluding breaks. ` +
-      "Darker means more hours. Click a period to show it above.";
+      `Your ${rows.length} biggest ${cmpKind === "project" ? "projects" : "tags"}, ranked by total hours, most first. ` +
+      "Each period shows average hours per week (excluding breaks); darker means more. Click a period to show it above.";
     $("cmp-project").setAttribute("aria-pressed", cmpKind === "project");
     $("cmp-tag").setAttribute("aria-pressed", cmpKind === "tag");
   }

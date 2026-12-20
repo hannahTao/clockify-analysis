@@ -730,7 +730,6 @@ def write_dashboard(periods: list[dict], totals: dict, path: Path, info: dict) -
         top = totals[kind].sort_values(ascending=False).head(COMPARE_ROWS).index
         comparison[kind] = [{"name": c, "values": [_r(p[key][c].sum() / p["avg_weeks"]) if c in p[key] else 0.0
                                                    for p in periods]} for c in top]
-    comparison["total"] = [_r(p["total_nb"] / p["avg_weeks"]) for p in periods]
     # Open on the latest period with at least two weeks of data.
     default = next((i for i in range(len(periods) - 1, -1, -1) if periods[i]["days"] >= 14),
                    len(periods) - 1)
