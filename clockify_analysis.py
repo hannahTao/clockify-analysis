@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """
 Pull your full Clockify time-tracking history, cache it locally, and chart
-hours per week by project and by tag. Charts are made per calendar quarter
-(or month/year, --period), or per term from a terms file such as
-examples/mit_terms.json (--terms).
+hours per week by project and by tag in an interactive HTML dashboard
+(charts/dashboard.html; add --png for static images too). Periods are
+calendar quarters (or months/years, --period), or terms from a terms file
+such as examples/mit_terms.json (--terms).
 
-    python clockify_analysis.py              # sync new entries, then make charts
-    python clockify_analysis.py --offline    # charts from the cache only (0 API calls)
+    python clockify_analysis.py              # sync new entries, then build the dashboard
+    python clockify_analysis.py --offline    # dashboard from the cache only (0 API calls)
     python clockify_analysis.py --refresh    # re-download everything
 
 API budget (free plan: 30 requests/hour):
@@ -494,17 +495,42 @@ def fold_like(t: pd.DataFrame, cols) -> pd.DataFrame:
     return out
 
 
-def color_of(i: int, col: str, palette: list[str]) -> str:
-    return OTHER_GRAY if col == "Other" else palette[i]
+def assign_colors(col_lists: list[list[str]], palette: list[str]) -> list[dict[str, str]]:
+    """Colors for each period's categories that follow the project/tag, not its
+    rank, so switching periods doesn't repaint them. The first period gets the
+    palette in rank order; later, a category keeps its earlier color when no
+    other category shown in that period has it, and a new one gets the least
+    recently used color."""
+    owner: dict[str, int] = {}
+    last_used = [-1] * len(palette)
+    out = []
+    for pi, cols in enumerate(col_lists):
+        named = [c for c in cols if c != "Other"]
+        cmap: dict[str, int] = {}
+        for c in named:
+            i = owner.get(c)
+            if i is not None and i not in cmap.values():
+                cmap[c] = i
+        for c in named:
+            if c not in cmap:
+                free = [i for i in range(len(palette)) if i not in cmap.values()]
+                i = min(free, key=lambda i: (last_used[i], i))
+                cmap[c] = owner[c] = i
+        for i in cmap.values():
+            last_used[i] = pi
+        colors = {c: palette[i] for c, i in cmap.items()}
+        colors["Other"] = OTHER_GRAY
+        out.append(colors)
+    return out
 
 
-def stacked_weeks(ax, t: pd.DataFrame, title: str, palette: list[str], xlabels: list[str],
+def stacked_weeks(ax, t: pd.DataFrame, title: str, colors: dict, xlabels: list[str],
                   breaks=()):
     import numpy as np
     x = np.arange(len(t))
     bottom = np.zeros(len(t))
-    for i, col in enumerate(t.columns):
-        ax.bar(x, t[col].values, bottom=bottom, width=0.8, color=color_of(i, col, palette),
+    for col in t.columns:
+        ax.bar(x, t[col].values, bottom=bottom, width=0.8, color=colors[col],
                edgecolor="white", linewidth=1)
         bottom += t[col].values
     for xi, v in zip(x, bottom):       # weekly total above each bar
@@ -526,14 +552,13 @@ def stacked_weeks(ax, t: pd.DataFrame, title: str, palette: list[str], xlabels: 
     ax.set_title(title)
 
 
-def average_bars(ax, t: pd.DataFrame, palette: list[str], n_weeks: float, title: str):
+def average_bars(ax, t: pd.DataFrame, colors: dict, n_weeks: float, title: str):
     """Average hours/week per category; same colors and order as the stack,
     so it doubles as the legend. n_weeks = days counted / 7, so partial weeks
-    at the term's edges don't drag the average down."""
+    at the period's edges don't drag the average down."""
     avg = t.sum() / n_weeks
     y = range(len(avg))
-    ax.barh(list(y), avg.values, height=0.7,
-            color=[color_of(i, c, palette) for i, c in enumerate(avg.index)])
+    ax.barh(list(y), avg.values, height=0.7, color=[colors[c] for c in avg.index])
     ax.set_yticks(list(y), avg.index, fontsize=9.5, color=TEXT)
     ax.invert_yaxis()
     for yi, v in zip(y, avg.values):
@@ -545,12 +570,13 @@ def average_bars(ax, t: pd.DataFrame, palette: list[str], n_weeks: float, title:
     ax.set_title(title)
 
 
-def analyze(df: pd.DataFrame, tz: str, out: Path, cfg: dict | None = None, period: str = "quarter"):
+# --------------------------------------------------------------------------- #
+# Period data (shared by the dashboard and the PNGs)                          #
+# --------------------------------------------------------------------------- #
+def build_report(df: pd.DataFrame, tz: str, cfg: dict | None, period: str):
+    """Everything the charts need, one dict per period, plus all-time totals."""
     if df.empty:
         sys.exit("No time entries to analyze.")
-    plt = setup_matplotlib()
-    out.mkdir(parents=True, exist_ok=True)
-
     d = prepare(df, tz)
     parts = split_by_day(d)
     first_day, last_day = parts["day"].min(), parts["day"].max()
@@ -559,86 +585,198 @@ def analyze(df: pd.DataFrame, tz: str, out: Path, cfg: dict | None = None, perio
     terms = build_periods(d, cfg, period, first_day, last_day)
     breaks = cfg["breaks"] if cfg else []
     parts["term"] = parts["day"].map(lambda day: term_of(day, terms))   # each day -> its period
-
     tags_exploded, _ = tag_parts(parts)
 
-    for old in out.glob("weekly_*.png"):       # names depend on the terms; clear stale ones
-        old.unlink()
-
-    csv_rows = []
+    periods = []
     for label, t_start, t_end in terms:
         sem = parts[parts["term"] == label]
         if sem.empty:
             continue
-        end = min(t_end, last_day)                # a term in progress counts only up to today
+        end = min(t_end, last_day)                # a period in progress counts only up to today
         n_weeks = ((end - t_start).days + 1) / 7
         brks = breaks_within(t_start, end, breaks)
         break_days = set()
         for _, b0, b1 in brks:
             break_days.update(pd.date_range(b0, b1))
-        avg_weeks = n_weeks - len(break_days) / 7   # averages leave break days out
-        sem_nb = sem[~sem["day"].isin(break_days)]
-        avg_title = "Average per week, excl. breaks" if brks else "Average per week"
+        avg_weeks = max(n_weeks - len(break_days) / 7, 1 / 7)   # averages leave break days out
         weeks = pd.date_range(t_start - pd.Timedelta(days=t_start.dayofweek),
                               end - pd.Timedelta(days=end.dayofweek), freq="7D")
-        xlabels = []
+        xlabels, partial = [], []
         for w in weeks:
-            partial = w < t_start or w + pd.Timedelta(days=6) > end
-            xlabels.append(f"{max(w, t_start):%b %-d}" + ("*" if partial else ""))
+            part = bool(w < t_start or w + pd.Timedelta(days=6) > end)
+            partial.append(part)
+            xlabels.append(f"{max(w, t_start):%b %-d}" + ("*" if part else ""))
 
-        proj = weekly_table(sem, "project", weeks)
+        sem_nb = sem[~sem["day"].isin(break_days)]
         sem_tags = tags_exploded[tags_exploded["term"] == label]
-        tag = weekly_table(sem_tags, "tag", weeks) if len(sem_tags) else pd.DataFrame(index=weeks)
-        untagged = sem.loc[sem["tags"] == "", "hours"].sum()
+        sem_tags_nb = sem_tags[~sem_tags["day"].isin(break_days)]
+        proj = weekly_table(sem, "project", weeks)
+        proj_nb = weekly_table(sem_nb, "project", weeks)
+        if len(sem_tags):
+            tag, tag_nb = weekly_table(sem_tags, "tag", weeks), weekly_table(sem_tags_nb, "tag", weeks)
+        else:
+            tag = tag_nb = pd.DataFrame(index=weeks)
 
-        for kind, t in (("project", proj), ("tag", tag)):
+        brk_info = [(name, b0, b1, sem.loc[sem["day"].between(b0, b1), "hours"].sum())
+                    for name, b0, b1 in brks]
+        notes = []
+        if any(partial):
+            notes.append("* Partial week: the period starts or ends partway through it.")
+        for name, b0, b1, hrs in brk_info:
+            notes.append(f"Shaded: {name} ({b0:%b %-d} – {b1:%b %-d}, {hrs:,.0f} h), "
+                         "left out of the averages.")
+        periods.append(dict(
+            label=label, start=t_start, end=end, t_end=t_end,
+            span=f"{t_start:%b %-d} – {end:%b %-d}" + (" so far" if end < t_end else ""),
+            weeks=weeks, xlabels=xlabels, partial=partial,
+            n_weeks=n_weeks, avg_weeks=avg_weeks, breaks=brk_info, notes=notes,
+            total=sem["hours"].sum(), total_nb=sem_nb["hours"].sum(),
+            days_tracked=sem["day"].nunique(), days=(end - t_start).days + 1,
+            untagged=sem.loc[sem["tags"] == "", "hours"].sum(),
+            proj=proj, proj_nb=proj_nb, tag=tag, tag_nb=tag_nb,
+            p_cols=list(fold_other(proj, rank=proj_nb.sum()).columns),
+            t_cols=list(fold_other(tag, rank=tag_nb.sum()).columns) if tag.shape[1] else [],
+        ))
+    p_colors = assign_colors([p["p_cols"] for p in periods], PROJECT_COLORS)
+    t_colors = assign_colors([p["t_cols"] for p in periods], TAG_COLORS)
+    for p, pc, tc in zip(periods, p_colors, t_colors):
+        p["p_colors"], p["t_colors"] = pc, tc
+    totals = {"project": parts.groupby("project")["hours"].sum(),
+              "tag": tags_exploded.groupby("tag")["hours"].sum()}
+    return periods, totals
+
+
+def period_slug(p) -> str:
+    return f"{p['start']:%Y-%m-%d}_" + re.sub(r"[^a-z0-9]+", "_", p["label"].lower()).strip("_")
+
+
+# --------------------------------------------------------------------------- #
+# PNG charts (--png)                                                          #
+# --------------------------------------------------------------------------- #
+def render_png(p: dict, plt, out: Path) -> Path:
+    label, weeks = p["label"], p["weeks"]
+    avg_title = "Average per week, excl. breaks" if p["breaks"] else "Average per week"
+    brks = [(name, b0, b1) for name, b0, b1, _ in p["breaks"]]
+    n_tag_panels = 1 if p["t_cols"] else 0
+    fig_w = max(15, 4.5 + 0.27 * len(weeks))   # widen for long periods
+    fig, axes = plt.subplots(1 + n_tag_panels, 2, figsize=(fig_w, 5.2 * (1 + n_tag_panels)),
+                             squeeze=False, gridspec_kw={"width_ratios": [(fig_w - 3.5) / 3.5, 1]})
+    stacked_weeks(axes[0, 0], fold_like(p["proj"], p["p_cols"]),
+                  f"{label} ({p['span']})  ·  hours per week by project  "
+                  f"({p['total']:,.0f} h over {p['n_weeks']:.1f} weeks)", p["p_colors"], p["xlabels"], brks)
+    average_bars(axes[0, 1], fold_like(p["proj_nb"], p["p_cols"]), p["p_colors"], p["avg_weeks"], avg_title)
+    notes = list(p["notes"])
+    if n_tag_panels:
+        stacked_weeks(axes[1, 0], fold_like(p["tag"], p["t_cols"]),
+                      f"{label}  ·  hours per week by tag  "
+                      f"(untagged time not shown: {p['untagged']:,.0f} h)", p["t_colors"], p["xlabels"], brks)
+        average_bars(axes[1, 1], fold_like(p["tag_nb"], p["t_cols"]), p["t_colors"], p["avg_weeks"], avg_title)
+        notes.append("An entry with several tags splits its time evenly between them.")
+    axes[-1, 0].text(0, -0.2, "\n".join(notes), transform=axes[-1, 0].transAxes,
+                     fontsize=8, color=TEXT2, va="top")
+    fig.tight_layout()
+    path = out / f"weekly_{period_slug(p)}.png"
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+    return path
+
+
+# --------------------------------------------------------------------------- #
+# HTML dashboard                                                              #
+# --------------------------------------------------------------------------- #
+DASHBOARD_TEMPLATE = HERE / "dashboard_template.html"
+COMPARE_ROWS = 12   # projects/tags in the all-periods table
+
+
+def _r(x) -> float:
+    return round(float(x), 2)
+
+
+def _block(t: pd.DataFrame, t_nb: pd.DataFrame, cols: list[str], colors: dict, avg_weeks: float):
+    if not cols:
+        return None
+    st, nb = fold_like(t, cols), fold_like(t_nb, cols)
+    return {"names": cols, "colors": [colors[c] for c in cols],
+            "weekly": [[_r(v) for v in st[c]] for c in cols],
+            "avg": [_r(nb[c].sum() / avg_weeks) for c in cols]}
+
+
+def write_dashboard(periods: list[dict], totals: dict, path: Path, info: dict) -> None:
+    try:
+        from plotly.offline import get_plotlyjs
+    except ImportError:
+        sys.exit("The dashboard needs plotly for its chart library: pip install plotly")
+    out = []
+    for p in periods:
+        week0 = p["weeks"][0]
+        out.append({
+            "label": p["label"], "span": p["span"],
+            "labels": p["xlabels"], "partial": p["partial"],
+            "nWeeks": round(p["n_weeks"], 4), "avgWeeks": round(p["avg_weeks"], 4),
+            "total": _r(p["total"]), "totalNoBreaks": _r(p["total_nb"]),
+            "daysTracked": int(p["days_tracked"]), "days": int(p["days"]),
+            "untagged": _r(p["untagged"]),
+            "breaks": [{"name": name, "hours": _r(hrs),
+                        "dates": f"{b0:%b %-d} – {b1:%b %-d}",
+                        "x0": _r((b0 - week0).days / 7 - 0.5),
+                        "x1": _r(((b1 - week0).days + 1) / 7 - 0.5)}
+                       for name, b0, b1, hrs in p["breaks"]],
+            "notes": p["notes"],
+            "project": _block(p["proj"], p["proj_nb"], p["p_cols"], p["p_colors"], p["avg_weeks"]),
+            "tag": _block(p["tag"], p["tag_nb"], p["t_cols"], p["t_colors"], p["avg_weeks"]),
+        })
+    comparison = {}
+    for kind, key in (("project", "proj_nb"), ("tag", "tag_nb")):
+        top = totals[kind].sort_values(ascending=False).head(COMPARE_ROWS).index
+        comparison[kind] = [{"name": c, "values": [_r(p[key][c].sum() / p["avg_weeks"]) if c in p[key] else 0.0
+                                                   for p in periods]} for c in top]
+    comparison["total"] = [_r(p["total_nb"] / p["avg_weeks"]) for p in periods]
+    # Open on the latest period with at least two weeks of data.
+    default = next((i for i in range(len(periods) - 1, -1, -1) if periods[i]["days"] >= 14),
+                   len(periods) - 1)
+    data = {"periods": out, "comparison": comparison, "default": default, **info}
+
+    blob = json.dumps(data, separators=(",", ":")).replace("</", "<\\/")
+    html = DASHBOARD_TEMPLATE.read_text()
+    html = html.replace("__PLOTLY_JS__", get_plotlyjs(), 1)   # in <head>, before the data
+    html = html.replace("__DASHBOARD_DATA__", blob, 1)
+    path.write_text(html, encoding="utf-8")
+
+
+def analyze(df: pd.DataFrame, tz: str, out: Path, cfg: dict | None = None,
+            period: str = "quarter", png: bool = False, synced: str | None = None):
+    out.mkdir(parents=True, exist_ok=True)
+    periods, totals = build_report(df, tz, cfg, period)
+
+    csv_rows = []
+    for p in periods:
+        for kind, t in (("project", p["proj"]), ("tag", p["tag"])):
             long = t.stack().rename("hours").reset_index()
             long.columns = ["week_start", "name", "hours"]
             long = long[long["hours"] > 0]
             long.insert(0, "kind", kind)
-            long.insert(0, "term", label)
+            long.insert(0, "term", p["label"])
             csv_rows.append(long)
-
-        span = f"{t_start:%b %-d} – {end:%b %-d}" + (" so far" if end < t_end else "")
-        n_tag_panels = 1 if tag.shape[1] else 0
-        fig_w = max(15, 4.5 + 0.27 * len(weeks))   # widen for long periods
-        fig, axes = plt.subplots(1 + n_tag_panels, 2, figsize=(fig_w, 5.2 * (1 + n_tag_panels)),
-                                 squeeze=False, gridspec_kw={"width_ratios": [(fig_w - 3.5) / 3.5, 1]})
-        proj_nb = weekly_table(sem_nb, "project", weeks)
-        p_fold = fold_other(proj, rank=proj_nb.sum())
-        stacked_weeks(axes[0, 0], p_fold,
-                      f"{label} ({span})  ·  hours per week by project  "
-                      f"({sem['hours'].sum():,.0f} h over {n_weeks:.1f} weeks)", PROJECT_COLORS, xlabels, brks)
-        average_bars(axes[0, 1], fold_like(proj_nb, p_fold.columns),
-                     PROJECT_COLORS, avg_weeks, avg_title)
-        notes = []
-        if any(l.endswith("*") for l in xlabels):
-            notes.append("* Partial week: the term starts or ends partway through it.")
-        for name, b0, b1 in brks:
-            hrs = sem.loc[sem["day"].between(b0, b1), "hours"].sum()
-            notes.append(f"Shaded: {name} ({b0:%b %-d} – {b1:%b %-d}, {hrs:,.0f} h), "
-                         "left out of the averages.")
-        if n_tag_panels:
-            sem_tags_nb = sem_tags[~sem_tags["day"].isin(break_days)]
-            tag_nb = weekly_table(sem_tags_nb, "tag", weeks)
-            t_fold = fold_other(tag, rank=tag_nb.sum())
-            stacked_weeks(axes[1, 0], t_fold,
-                          f"{label}  ·  hours per week by tag  "
-                          f"(untagged time not shown: {untagged:,.0f} h)", TAG_COLORS, xlabels, brks)
-            average_bars(axes[1, 1], fold_like(tag_nb, t_fold.columns),
-                         TAG_COLORS, avg_weeks, avg_title)
-            notes.append("An entry with several tags splits its time evenly between them.")
-        axes[-1, 0].text(0, -0.2, "\n".join(notes), transform=axes[-1, 0].transAxes,
-                         fontsize=8, color=TEXT2, va="top")
-        fig.tight_layout()
-        slug = re.sub(r"[^a-z0-9]+", "_", label.lower()).strip("_")
-        path = out / f"weekly_{t_start:%Y-%m-%d}_{slug}.png"
-        fig.savefig(path, dpi=150)
-        plt.close(fig)
-        print(f"  {label:<13} {span:<22} {n_weeks:>4.1f} wk  {sem['hours'].sum():>7,.0f} h  -> {path.name}")
-
+        print(f"  {p['label']:<13} {p['span']:<22} {p['n_weeks']:>4.1f} wk  {p['total']:>7,.0f} h")
     pd.concat(csv_rows).round(2).to_csv(out / "weekly_hours.csv", index=False)
-    print(f"\nCharts and weekly_hours.csv written to {out}")
+
+    synced_txt = None
+    if synced:
+        synced_txt = f"{pd.Timestamp(synced).tz_convert(tz):%b %-d, %Y %-I:%M %p}"
+    write_dashboard(periods, totals, out / "dashboard.html", {
+        "generated": f"{pd.Timestamp.now(tz=tz):%b %-d, %Y %-I:%M %p}",
+        "synced": synced_txt, "tz": tz, "entries": int(len(df)),
+    })
+    print(f"\nDashboard: {out / 'dashboard.html'}")
+
+    if png:
+        plt = setup_matplotlib()
+        for old in out.glob("weekly_*.png"):   # names depend on the periods; clear stale ones
+            old.unlink()
+        for p in periods:
+            render_png(p, plt, out)
+        print(f"PNG charts: {out}/weekly_*.png")
+    print(f"Weekly numbers: {out / 'weekly_hours.csv'}")
 
 
 # --------------------------------------------------------------------------- #
@@ -663,6 +801,8 @@ def main():
     p.add_argument("--period", choices=sorted(PERIOD_FREQ), default="quarter",
                    help="calendar period for dates no term covers, or for everything when "
                         "there's no terms file (default: quarter)")
+    p.add_argument("--png", action="store_true",
+                   help="also write one PNG chart per period (needs matplotlib)")
     p.add_argument("--cache-dir", type=Path, default=HERE / "cache")
     p.add_argument("--out-dir", type=Path, default=HERE / "charts")
     args = p.parse_args()
@@ -680,7 +820,8 @@ def main():
     meta_path = args.cache_dir / "meta.json"
     meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
     tz = args.tz or meta.get("time_zone") or "UTC"
-    analyze(df, tz, args.out_dir, load_terms_config(args.terms), args.period)
+    analyze(df, tz, args.out_dir, load_terms_config(args.terms), args.period,
+            png=args.png, synced=meta.get("fetched_through"))
 
 
 if __name__ == "__main__":

@@ -1,13 +1,16 @@
 # Clockify time-tracking analysis
 
-Downloads your full [Clockify](https://clockify.me) time-tracking history, caches it locally, and charts **hours per week by project and by tag**. It works with a free Clockify account and stays within the free plan's API limit.
+Downloads your full [Clockify](https://clockify.me) time-tracking history, caches it locally, and builds an **interactive dashboard of hours per week by project and by tag**. It works with a free Clockify account and stays within the free plan's API limit.
 
-The history is split into **periods**, and each period gets one figure with two panels:
+The dashboard is a single HTML file you open in your browser. It works offline and nothing is uploaded anywhere. It has:
 
-- **Hours per week by project**: stacked weekly bars, plus a side chart of the average hours per week on each project.
-- **Hours per week by tag**: the same view for tags.
+- **A period picker:** step through your history one period at a time with the arrows or the ← → keys.
+- **Summary numbers:** hours tracked, average per week, days tracked, and your top project.
+- **Hours per week by project:** stacked weekly bars, with an average-per-week chart beside them. Hover a week to see its breakdown; click a project in the side chart to hide or show it.
+- **Hours per week by tag:** the same view for tags.
+- **All periods:** a table of average hours per week for your biggest projects or tags in every period, shaded so trends stand out. Click a period to jump to it.
 
-By default the periods are **calendar quarters**. You can choose months or years instead, or define your own periods, such as school terms, in a small JSON file. Breaks you list are shaded, and partial weeks at a period's edges are marked with `*`.
+By default the periods are **calendar quarters**. You can choose months or years instead, or define your own periods, such as school terms, in a small JSON file. Breaks you list are shaded, and partial weeks at a period's edges are marked with `*`. Each chart can also be shown as a table.
 
 ## Setup
 
@@ -34,11 +37,13 @@ The key is never read from or written to a file or an environment variable.
 ## Usage
 
 ```bash
-python3 clockify_analysis.py              # sync new entries, then make charts
-python3 clockify_analysis.py --offline    # charts from the cache only (no API calls)
+python3 clockify_analysis.py              # sync new entries, then build the dashboard
+python3 clockify_analysis.py --offline    # build it from the cache only (no API calls)
 python3 clockify_analysis.py --refresh    # re-download everything
 python3 clockify_analysis.py --period month
 ```
+
+Then open `charts/dashboard.html` in your browser. Rerun the script whenever you want fresh numbers.
 
 | Option | What it does |
 |---|---|
@@ -47,13 +52,14 @@ python3 clockify_analysis.py --period month
 | `--refresh` | Ignore the cache and download the full history again |
 | `--period quarter\|month\|year` | Calendar period to chart by (default `quarter`) wherever no term is defined |
 | `--terms FILE` | JSON file of terms and breaks (default: `terms.json` next to the script, if it exists) |
+| `--png` | Also save one static PNG chart per period |
 | `--workspace NAME_OR_ID` | Analyze a different workspace than your active one. Remembered for later runs |
 | `--since YYYY-MM-DD` | On a full download, only fetch entries from this date |
 | `--overlap-days N` | On an incremental sync, re-fetch the last N days to pick up edits (default 7) |
 | `--budget N` | Max API requests per rolling hour (default 28) |
 | `--no-wait` | Exit instead of sleeping when the hourly budget is used up |
 | `--tz ZONE` | IANA time zone for the charts (default: your Clockify setting) |
-| `--cache-dir`, `--out-dir` | Where to keep the cache and write charts |
+| `--cache-dir`, `--out-dir` | Where to keep the cache and write the dashboard |
 
 ### Staying within the free plan's rate limit
 
@@ -68,10 +74,11 @@ Entries come from Clockify's time-entries endpoint, not the Reports API. On the 
 
 ## Output
 
-Charts go to `charts/`:
+Everything goes to `charts/`:
 
-- `weekly_<period start>_<period>.png`: one figure per period, e.g. `weekly_2026-04-01_2026_q2.png` or `weekly_2026-09-08_fall_2026.png`
-- `weekly_hours.csv`: hours for every period, week, project and tag behind the charts
+- `dashboard.html`: the dashboard. It's about 4 MB because the chart library ([Plotly](https://plotly.com/javascript/)) is embedded so it works offline.
+- `weekly_hours.csv`: hours for every period, week, project and tag behind the charts.
+- `weekly_<period start>_<period>.png` (with `--png`): one static figure per period, e.g. `weekly_2026-09-08_fall_2026.png`.
 
 The downloaded entries are cached in `cache/time_entries.parquet`. Load them with `pandas.read_parquet` for your own analysis.
 
@@ -119,5 +126,9 @@ Each day is assigned to the period it falls in, so a week that crosses a boundar
 - Each chart shows the **7 biggest projects or tags** for that period, ranked by break-free hours. The rest are grouped as "Other".
 - An entry with **several tags** splits its time evenly between them, so stacked bars add up to real hours.
 - **Untagged time** is left off the tag panel; its total appears in the panel title.
-- **Colors:** projects use a warm palette and tags a cool one (`PROJECT_COLORS` and `TAG_COLORS` in the script). Colors are assigned in ranking order.
-- **Long periods** (more than 30 weeks, e.g. `--period year`) get a wider figure, with every other week labeled.
+- **Colors:** projects use a warm palette and tags a cool one (`PROJECT_COLORS` and `TAG_COLORS` in the script). A project or tag keeps its color from one period to the next where it can, so switching periods doesn't recolor everything.
+- **Long periods** (more than 30 weeks, e.g. `--period year`) label every other week.
+
+### Changing the dashboard
+
+The page is built from [`dashboard_template.html`](dashboard_template.html): plain HTML, CSS and JavaScript. The script fills in your data and the chart library. Edit the template to change the layout or styling, then rerun with `--offline`.

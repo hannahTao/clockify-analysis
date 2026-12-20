@@ -3,3 +3,4 @@ cache/
 charts/
 __pycache__/
 terms.json
+.DS_Store
