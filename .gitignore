@@ -1,6 +1,6 @@
 .env
 cache/
-charts/
+output/
 __pycache__/
 terms.json
 .DS_Store

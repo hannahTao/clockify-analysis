@@ -47,7 +47,7 @@ python3 clockify-analysis.py --refresh    # re-download everything
 python3 clockify-analysis.py --period month
 ```
 
-Then open `charts/dashboard.html` in your browser. Rerun the script whenever you want fresh numbers.
+Then open `output/dashboard.html` in your browser. Rerun the script whenever you want fresh numbers.
 
 | Option | What it does |
 |---|---|
@@ -78,7 +78,7 @@ Entries come from Clockify's time-entries endpoint, not the Reports API. On the 
 
 ## Output
 
-Everything goes to `charts/`:
+Everything goes to `output/`:
 
 - `dashboard.html`: the dashboard. It's about 4 MB because the chart library ([Plotly](https://plotly.com/javascript/)) is embedded so it works offline.
 - `weekly_hours.csv`: hours for every period, week, project and tag behind the charts.
@@ -86,7 +86,7 @@ Everything goes to `charts/`:
 
 The downloaded entries are cached in `cache/time_entries.parquet`. Load them with `pandas.read_parquet` for your own analysis.
 
-`cache/`, `charts/` and `terms.json` are personal and excluded by `.gitignore`.
+`cache/`, `output/` and `terms.json` are personal and excluded by `.gitignore`.
 
 ## Charting by your own terms
 

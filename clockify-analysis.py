@@ -2,7 +2,7 @@
 """
 Pull your full Clockify time-tracking history, cache it locally, and chart
 hours per week by project and by tag in an interactive HTML dashboard
-(charts/dashboard.html; add --png for static images too). Periods are
+(output/dashboard.html; add --png for static images too). Periods are
 calendar quarters (or months/years, --period), or terms from a terms file
 such as examples/mit_terms.json (--terms).
 
@@ -805,7 +805,7 @@ def main():
     p.add_argument("--png", action="store_true",
                    help="also write one PNG chart per period (needs matplotlib)")
     p.add_argument("--cache-dir", type=Path, default=HERE / "cache")
-    p.add_argument("--out-dir", type=Path, default=HERE / "charts")
+    p.add_argument("--out-dir", type=Path, default=HERE / "output")
     args = p.parse_args()
 
     if args.store_key:
