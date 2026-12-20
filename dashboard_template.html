@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Clockify dashboard</title>
+<!-- Tab icon: a little smiley, drawn inline so the file stays self-contained. -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23e9c46a'/%3E%3Ccircle cx='11' cy='13' r='2.2' fill='%23402a1c'/%3E%3Ccircle cx='21' cy='13' r='2.2' fill='%23402a1c'/%3E%3Cpath d='M9.5 19.5q6.5 6 13 0' stroke='%23402a1c' stroke-width='2.4' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
 <!-- Built by clockify-analysis.py from dashboard_template.html. The chart
      library (Plotly) and your data are embedded, so this file works offline. -->
 <script>__PLOTLY_JS__</script>
@@ -11,15 +13,29 @@
   :root {
     color-scheme: light;
     --text: #191919; --text2: #666; --muted: #8a8a8a;
-    --page: #f6f5f2; --surface: #fff; --border: #e6e3de; --hover: #f1efea;
+    --page: #fbf7f0; --surface: #fff; --border: #ebe4d9; --hover: #f6f1e8;
+    --shadow: 0 1px 2px rgba(64, 42, 28, 0.05), 0 6px 20px rgba(64, 42, 28, 0.07);
   }
   * { box-sizing: border-box; }
   body {
-    margin: 0; background: var(--page); color: var(--text);
-    font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    margin: 0; color: var(--text);
+    /* Rounded system font on Macs; other systems fall back to their normal UI font. */
+    font: 14px/1.45 ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   }
-  .wrap { max-width: 1480px; margin: 0 auto; padding: 24px 28px 40px; }
-  header { margin-bottom: 18px; display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; }
+  /* Page background: faint smileys over a pale color that follows the card
+     you're looking at: warm for projects, cool for tags, leaf green for the
+     all-periods table. The color is set from the script on scroll. */
+  html { background-color: #f7d4c3; transition: background-color 0.7s ease; }
+  body { min-height: 100vh; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='76' height='76' viewBox='0 0 76 76'%3E%3Cg transform='translate%2819 19%29'%3E%3Ccircle r='8' fill='none' stroke='%236b5442' stroke-opacity='0.13' stroke-width='1.4'/%3E%3Ccircle cx='-3' cy='-2' r='1.15' fill='%236b5442' fill-opacity='0.13'/%3E%3Ccircle cx='3' cy='-2' r='1.15' fill='%236b5442' fill-opacity='0.13'/%3E%3Cpath d='M-4 2q4 4 8 0' fill='none' stroke='%236b5442' stroke-opacity='0.13' stroke-width='1.4' stroke-linecap='round'/%3E%3C/g%3E%3Cg transform='translate%2857 57%29'%3E%3Ccircle r='8' fill='none' stroke='%236b5442' stroke-opacity='0.13' stroke-width='1.4'/%3E%3Ccircle cx='-3' cy='-2' r='1.15' fill='%236b5442' fill-opacity='0.13'/%3E%3Ccircle cx='3' cy='-2' r='1.15' fill='%236b5442' fill-opacity='0.13'/%3E%3Cpath d='M-4 2q4 4 8 0' fill='none' stroke='%236b5442' stroke-opacity='0.13' stroke-width='1.4' stroke-linecap='round'/%3E%3C/g%3E%3C/svg%3E"); }
+  .wrap { position: relative; z-index: 1; max-width: 1480px; margin: 0 auto; padding: 24px 28px 40px; }
+  /* Title band: a soft gradient from the warm project colors to the cool tag colors. */
+  header {
+    margin-bottom: 18px; display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px;
+    padding: 22px 24px; border-radius: 18px; box-shadow: var(--shadow);
+    background: linear-gradient(100deg, #f8d3c4 0%, #fbe3c3 30%, #f6ecd2 50%, #d4e6ee 72%, #bcd5e6 100%);
+  }
+  header .sub { color: #5a4a3e; }
+  header select, header button { border-color: rgba(64, 42, 28, 0.12); }
   h1 { font-size: 22px; margin: 0 0 2px; letter-spacing: -0.01em; }
   .sub { color: var(--text2); font-size: 13px; }
   .picker { display: flex; align-items: center; gap: 6px; }
@@ -34,7 +50,7 @@
   button:not(:disabled):hover { background: var(--hover); }
   :focus-visible { outline: 2px solid #457b9d; outline-offset: 2px; }
 
-  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+  .card { background: var(--surface); border: 0; border-radius: 16px; box-shadow: var(--shadow);
           padding: 16px 18px 12px; margin-bottom: 16px; }
   .card-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px; }
   .card h2 { font-size: 15px; margin: 0; }
@@ -83,7 +99,7 @@
 <div class="wrap">
   <header>
     <div>
-      <h1>Time tracked in Clockify</h1>
+      <h1>Time Tracked in Clockify ☺</h1>
       <div class="sub" id="sub"></div>
     </div>
     <div class="picker">
@@ -125,7 +141,7 @@
     <details><summary>Show as table</summary><div class="scroll" id="tag-table"></div></details>
   </section>
 
-  <section class="card">
+  <section class="card" id="cmp-card">
     <div class="card-head">
       <h2>All periods: average hours per week</h2>
       <div class="seg" role="group" aria-label="Compare">
@@ -351,12 +367,30 @@
     renderComparison();
   }
 
+  // ---- background color follows the card in view --------------------------
+  const BG = [["project-card", "#f7d4c3"], ["tag-card", "#bdd6e8"], ["cmp-card", "#cde3bd"]];
+  let bgQueued = false;
+  function updateBackground() {
+    bgQueued = false;
+    const mid = innerHeight * 0.5;
+    // At the very bottom the last card may never reach mid-screen; count it as in view.
+    const atBottom = scrollY > 0 && scrollY + innerHeight >= document.documentElement.scrollHeight - 4;
+    let color = BG[0][1];
+    for (const [id, c] of BG) if (atBottom || $(id).getBoundingClientRect().top <= mid) color = c;
+    document.documentElement.style.backgroundColor = color;
+  }
+  addEventListener("scroll", () => { if (!bgQueued) { bgQueued = true; requestAnimationFrame(updateBackground); } },
+                   { passive: true });
+  addEventListener("resize", updateBackground);
+  addEventListener("load", updateBackground);   // after the charts have their final heights
+
   const first = D.periods[0], last = D.periods[D.periods.length - 1];
   $("sub").textContent = `${first.label} to ${last.label}`;
   $("footer").textContent =
     `Built ${D.generated}` + (D.synced ? ` · last synced with Clockify ${D.synced}` : "") +
     ` · times in ${D.tz} · use ← → to change period`;
   render();
+  updateBackground();
 })();
 </script>
 </body>
