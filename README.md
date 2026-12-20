@@ -123,7 +123,7 @@ Each day is assigned to the period it falls in, so a week that crosses a boundar
 ### Projects and tags
 
 - Each chart shows the **7 biggest projects or tags** for that period, ranked by break-free hours. The rest are grouped as "Other".
-- An entry with **several tags** splits its time evenly between them, so stacked bars add up to real hours.
+- An entry with **several tags** counts in full for each of them. So in a week with multi-tag entries, the tag bars add up to more than the hours you tracked.
 - **Untagged time** is left off the tag panel; its total appears in the panel title.
 - **Colors:** projects use a warm palette and tags a cool one (`PROJECT_COLORS` and `TAG_COLORS` in the script). A project or tag keeps its color from one period to the next where it can, so switching periods doesn't recolor everything.
 - **Long periods** (more than 30 weeks, e.g. `--period year`) label every other week.

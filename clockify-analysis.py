@@ -430,12 +430,12 @@ def weekly_table(parts: pd.DataFrame, key: str, all_weeks: pd.DatetimeIndex) -> 
 
 
 def tag_parts(parts: pd.DataFrame) -> tuple[pd.DataFrame, float]:
-    """Explode tags; an entry with k tags gives 1/k of its time to each, so the
-    stacked bars add up to real hours. Untagged time is returned separately."""
+    """Explode tags; an entry with several tags counts in full for each of them,
+    so a week's tag bars can add up to more than the hours tracked. Untagged
+    time is returned separately."""
     tagged = parts[parts["tags"] != ""].copy()
     untagged_hours = parts.loc[parts["tags"] == "", "hours"].sum()
     tagged["tag"] = tagged["tags"].str.split("|")
-    tagged["hours"] = tagged["hours"] / tagged["tag"].str.len()
     return tagged.explode("tag"), untagged_hours
 
 
@@ -633,6 +633,7 @@ def build_report(df: pd.DataFrame, tz: str, cfg: dict | None, period: str):
             total=sem["hours"].sum(), total_nb=sem_nb["hours"].sum(),
             days_tracked=sem["day"].nunique(), days=(end - t_start).days + 1,
             untagged=sem.loc[sem["tags"] == "", "hours"].sum(),
+            multi_tag=bool(sem["tags"].str.contains("|", regex=False).any()),
             proj=proj, proj_nb=proj_nb, tag=tag, tag_nb=tag_nb,
             p_cols=list(fold_other(proj, rank=proj_nb.sum()).columns),
             t_cols=list(fold_other(tag, rank=tag_nb.sum()).columns) if tag.shape[1] else [],
@@ -671,7 +672,8 @@ def render_png(p: dict, plt, out: Path) -> Path:
                       f"{label}  ·  hours per week by tag  "
                       f"(untagged time not shown: {p['untagged']:,.0f} h)", p["t_colors"], p["xlabels"], brks)
         average_bars(axes[1, 1], fold_like(p["tag_nb"], p["t_cols"]), p["t_colors"], p["avg_weeks"], avg_title)
-        notes.append("An entry with several tags splits its time evenly between them.")
+        if p["multi_tag"]:
+            notes.append("An entry with several tags counts in full for each of them.")
     axes[-1, 0].text(0, -0.2, "\n".join(notes), transform=axes[-1, 0].transAxes,
                      fontsize=8, color=TEXT2, va="top")
     fig.tight_layout()
@@ -715,7 +717,7 @@ def write_dashboard(periods: list[dict], totals: dict, path: Path, info: dict) -
             "nWeeks": round(p["n_weeks"], 4), "avgWeeks": round(p["avg_weeks"], 4),
             "total": _r(p["total"]), "totalNoBreaks": _r(p["total_nb"]),
             "daysTracked": int(p["days_tracked"]), "days": int(p["days"]),
-            "untagged": _r(p["untagged"]),
+            "untagged": _r(p["untagged"]), "multiTag": p["multi_tag"],
             "breaks": [{"name": name, "hours": _r(hrs),
                         "dates": f"{b0:%b %-d} – {b1:%b %-d}",
                         "x0": _r((b0 - week0).days / 7 - 0.5),

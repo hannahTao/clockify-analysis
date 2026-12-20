@@ -185,7 +185,8 @@
     const b = p[kind], hid = hidden[kind];
     $(kind + "-meta").textContent = kind === "project"
       ? `${p.label} · ${p.span} · ${length(p)}`
-      : `${p.label} · untagged time not shown: ${fmt(p.untagged)} h · an entry with several tags splits its time evenly between them`;
+      : `${p.label} · untagged time not shown: ${fmt(p.untagged)} h` +
+        (p.multiTag ? " · an entry with several tags counts in full for each, so bars can add up to more than the hours tracked" : "");
     $(kind + "-row").hidden = !b;
     $(kind + "-empty").hidden = !!b;
     if (!b) { $(kind + "-table").replaceChildren(); Plotly.purge($(kind + "-weekly")); Plotly.purge($(kind + "-avg")); return; }
