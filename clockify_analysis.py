@@ -13,8 +13,8 @@ API budget (free plan: 30 requests/hour):
     one more to confirm the last page)
   * later runs: usually 1 call (the user/workspace IDs are cached; only the
     window since the last sync, plus a small overlap, is fetched)
-API key: looked up in the macOS Keychain first (save it once with --store-key),
-then CLOCKIFY_API_KEY from the environment or a .env file.
+API key: read only from the macOS Keychain (save it once with --store-key).
+It is never read from or written to a file.
 
 Every request is logged in cache/request_log.json and the script pauses rather
 than go over the hourly limit.
@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import time
 from datetime import datetime, timedelta, timezone
@@ -31,7 +30,6 @@ from pathlib import Path
 
 import pandas as pd
 import requests
-from dotenv import load_dotenv
 
 HERE = Path(__file__).resolve().parent
 
@@ -174,25 +172,20 @@ def _keychain_account() -> str:
 
 
 def get_api_key() -> str:
-    """macOS Keychain first (via `keyring`), then the CLOCKIFY_API_KEY env var / .env."""
+    """Read the API key from the macOS Keychain (via `keyring`). No file or
+    environment-variable fallback, so the key never sits in plain text."""
     try:
         import keyring
         key = keyring.get_password(KEYCHAIN_SERVICE, _keychain_account())
-        if key:
-            print("Using API key from the Keychain")
-            return key.strip()
     except Exception as exc:  # keyring missing, Keychain locked, access denied...
-        print(f"  (Keychain lookup skipped: {type(exc).__name__})")
-
-    load_dotenv(HERE / ".env")
-    load_dotenv()  # also pick up a .env in the current directory
-    key = os.getenv("CLOCKIFY_API_KEY")
-    if key:
-        print("Using API key from CLOCKIFY_API_KEY (.env / environment)")
-        return key.strip()
-    sys.exit("No API key found. Store it in the Keychain with\n"
-             "    python3 clockify_analysis.py --store-key\n"
-             "or put CLOCKIFY_API_KEY in clockify_analysis/.env, or run with --offline.")
+        sys.exit(f"Couldn't read the Keychain ({type(exc).__name__}: {exc}). "
+                 "Run with --offline to use the cache only.")
+    if not key:
+        sys.exit("No API key in the Keychain. Store it with\n"
+                 "    python3 clockify_analysis.py --store-key\n"
+                 "or run with --offline to use the cache only.")
+    print("Using API key from the Keychain")
+    return key.strip()
 
 
 def store_api_key() -> None:
@@ -202,8 +195,7 @@ def store_api_key() -> None:
     if not key:
         sys.exit("No key entered; nothing stored.")
     keyring.set_password(KEYCHAIN_SERVICE, _keychain_account(), key)
-    print(f"Saved to the macOS Keychain (service '{KEYCHAIN_SERVICE}'). "
-          "You can now delete the key from .env.")
+    print(f"Saved to the macOS Keychain (service '{KEYCHAIN_SERVICE}').")
 
 
 def sync(args, cache: Path) -> pd.DataFrame:
