@@ -2,12 +2,17 @@
 
 Downloads your full [Clockify](https://clockify.me) time-tracking history, caches it locally, and builds an **interactive dashboard of hours per week by project and by tag**. It works with a free Clockify account and stays within the free plan's API limit.
 
+![The dashboard's project chart for a fall term, with weekly stacked bars and an average-per-week side chart](docs/dashboard.png)
+*The dashboard, shown with made-up data.*
+
 The dashboard is a single HTML file you open in your browser. It works offline and nothing is uploaded anywhere. It has:
 
 - **A period picker:** step through your history one period at a time with the arrows or the ← → keys.
 - **Hours per week by project:** stacked weekly bars, with an average-per-week chart beside them. Hover a week to see its breakdown; click a project in the side chart to hide or show it.
 - **Hours per week by tag:** the same view for tags.
 - **All periods:** a table of average hours per week for your biggest projects or tags in every period, shaded so trends stand out. Click a period to jump to it.
+
+  ![The all-periods table: projects ranked 1 to 12, with average hours per week for each term shaded in green](docs/all-periods.png)
 
 By default the periods are **calendar quarters**. You can choose months or years instead, or define your own periods, such as school terms, in a small JSON file. Breaks you list are shaded, and partial weeks at a period's edges are marked with `*`. Each chart can also be shown as a table.
 
