@@ -401,9 +401,13 @@ def setup_matplotlib():
     return plt
 
 
-def fold_other(t: pd.DataFrame, n: int = TOP_N) -> pd.DataFrame:
-    order = t.sum().sort_values(ascending=False)
-    order = order[order > 0].index
+def fold_other(t: pd.DataFrame, rank: pd.Series | None = None, n: int = TOP_N) -> pd.DataFrame:
+    """Keep the top n categories by `rank` (default: total hours), fold the rest
+    into "Other". Ranking by the same numbers the averages use keeps the side
+    chart sorted; ties fall back to total hours."""
+    total = t.sum()
+    rank = total if rank is None else rank.reindex(total.index, fill_value=0.0)
+    order = sorted(total[total > 0].index, key=lambda c: (rank[c], total[c]), reverse=True)
     if len(order) <= n + 1:          # all fit in the 8 colors: no "Other" needed
         return t[list(order)].copy()
     top = t[list(order[:n])].copy()
@@ -530,11 +534,12 @@ def analyze(df: pd.DataFrame, tz: str, out: Path):
         n_tag_panels = 1 if tag.shape[1] else 0
         fig, axes = plt.subplots(1 + n_tag_panels, 2, figsize=(15, 5.2 * (1 + n_tag_panels)),
                                  squeeze=False, gridspec_kw={"width_ratios": [3.3, 1]})
-        p_fold = fold_other(proj)
+        proj_nb = weekly_table(sem_nb, "project", weeks)
+        p_fold = fold_other(proj, rank=proj_nb.sum())
         stacked_weeks(axes[0, 0], p_fold,
                       f"{label} ({span})  ·  hours per week by project  "
                       f"({sem['hours'].sum():,.0f} h over {n_weeks:.1f} weeks)", PROJECT_COLORS, xlabels, brks)
-        average_bars(axes[0, 1], fold_like(weekly_table(sem_nb, "project", weeks), p_fold.columns),
+        average_bars(axes[0, 1], fold_like(proj_nb, p_fold.columns),
                      PROJECT_COLORS, avg_weeks, avg_title)
         notes = []
         if any(l.endswith("*") for l in xlabels):
@@ -544,12 +549,13 @@ def analyze(df: pd.DataFrame, tz: str, out: Path):
             notes.append(f"Shaded: {name} ({b0:%b %-d} – {b1:%b %-d}, {hrs:,.0f} h), "
                          "left out of the averages.")
         if n_tag_panels:
-            t_fold = fold_other(tag)
+            sem_tags_nb = sem_tags[~sem_tags["day"].isin(break_days)]
+            tag_nb = weekly_table(sem_tags_nb, "tag", weeks)
+            t_fold = fold_other(tag, rank=tag_nb.sum())
             stacked_weeks(axes[1, 0], t_fold,
                           f"{label}  ·  hours per week by tag  "
                           f"(untagged time not shown: {untagged:,.0f} h)", TAG_COLORS, xlabels, brks)
-            sem_tags_nb = sem_tags[~sem_tags["day"].isin(break_days)]
-            average_bars(axes[1, 1], fold_like(weekly_table(sem_tags_nb, "tag", weeks), t_fold.columns),
+            average_bars(axes[1, 1], fold_like(tag_nb, t_fold.columns),
                          TAG_COLORS, avg_weeks, avg_title)
             notes.append("An entry with several tags splits its time evenly between them.")
         axes[-1, 0].text(0, -0.2, "\n".join(notes), transform=axes[-1, 0].transAxes,
