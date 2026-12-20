@@ -5,7 +5,7 @@
     {"name": "Fall",   "start": "2026-09-08", "end": "2026-12-18"},
     {"name": "Spring", "start": "2027-02-01", "end": "2027-05-19"}
   ],
-  "gap_names": {"Fall": "Summer", "Spring": "January"},
+  "gap_names": {"Fall": "Summer", "Spring": "IAP"},
   "end_marker": "\\bfinals?\\b",
   "breaks": [
     {"name": "Spring break", "start": "2026-03-21", "end": "2026-03-29"},

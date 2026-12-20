@@ -94,7 +94,7 @@ To chart by school terms or any periods of your own, create `terms.json` next to
     {"name": "Spring", "start": "2026-02-02", "end": "2026-05-20"},
     {"name": "Fall",   "start": "2026-09-08", "end": "2026-12-18"}
   ],
-  "gap_names": {"Fall": "Summer", "Spring": "January"},
+  "gap_names": {"Fall": "Summer", "Spring": "IAP"},
   "end_marker": "\\bfinals?\\b",
   "breaks": [
     {"name": "Spring break", "start": "2026-03-21", "end": "2026-03-29"},
@@ -105,7 +105,7 @@ To chart by school terms or any periods of your own, create `terms.json` next to
 
 - **`terms`** (required): each term gets its own chart, labeled with its name and start year, e.g. "Fall 2026". Terms can't overlap.
 - **Gaps between terms** get their own charts too.
-- **`gap_names`** (optional): names a gap after the term that follows it. With the example above, the gap before Fall is "Summer 2026" and the gap before Spring is "January 2027". Unnamed gaps are called "Between terms".
+- **`gap_names`** (optional): names a gap after the term that follows it. With the example above, the gap before Fall is "Summer 2026" and the gap before Spring is "IAP 2027". Unnamed gaps are called "Between terms".
 - **`end_marker`** (optional): a regular expression. If set, a term ends on the last day, between its start and `end`, that you logged an entry whose description matches it (case-insensitive). The example ends terms on your last "final" entry, e.g. `6.1800 final`. If nothing matches yet, the term ends on `end`.
 - **`breaks`** (optional): shaded on the charts and left out of the averages, so averages show a typical week.
 - **Outside the terms:** dates before the first term or after the last one are charted by calendar period (`--period`).

@@ -285,7 +285,7 @@ def sync(args, cache: Path) -> pd.DataFrame:
 #
 #   {
 #     "terms":  [{"name": "Spring", "start": "2026-02-02", "end": "2026-05-20"}, ...],
-#     "gap_names": {"Fall": "Summer", "Spring": "January"},   # optional
+#     "gap_names": {"Fall": "Summer", "Spring": "IAP"},   # optional
 #     "end_marker": "\\bfinals?\\b",                         # optional
 #     "breaks": [{"name": "Spring break", "start": "2026-03-21", "end": "2026-03-29"}]
 #   }
