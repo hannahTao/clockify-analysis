@@ -210,7 +210,8 @@
       hovertemplate: "<b>Total: %{y:.1f} h</b><extra></extra>",
     });
     const ymax = Math.max(1, ...totals) * 1.15;
-    Plotly.react($(kind + "-weekly"), traces, {
+    // newPlot, not react: react can leave the total labels undrawn after every bar was hidden.
+    Plotly.newPlot($(kind + "-weekly"), traces, {
       barmode: "stack", bargap: 0.18, height: 380, font: FONT,
       margin: { l: 52, r: 8, t: 26, b: 70 },
       paper_bgcolor: "#fff", plot_bgcolor: "#fff",
@@ -262,13 +263,18 @@
 
     $(kind + "-avg-title").textContent = p.breaks.length ? "Average per week, excluding breaks" : "Average per week";
     const hint = $(kind + "-hint");
+    const nHidden = b.names.filter((n) => hid.has(n)).length;
     hint.replaceChildren(document.createTextNode(
-      hid.size ? `${hid.size} hidden from the weekly bars. ` : "Click a bar to hide it from the weekly bars. "));
-    if (hid.size) {
-      const reset = el("button", { class: "linkish" }, "Show all");
-      reset.onclick = () => { hid.clear(); renderSection(kind, D.periods[cur]); };
-      hint.append(reset);
-    }
+      nHidden === b.names.length ? "All hidden. Click a bar to show it. "
+      : nHidden ? `${nHidden} hidden from the weekly bars. ` : "Click a bar to hide it from the weekly bars. "));
+    const link = (text, fn) => {
+      const btn = el("button", { class: "linkish" }, text);
+      btn.onclick = () => { fn(); renderSection(kind, D.periods[cur]); };
+      return btn;
+    };
+    if (nHidden) hint.append(link("Show all", () => hid.clear()));
+    if (nHidden && nHidden < b.names.length) hint.append(document.createTextNode(" · "));
+    if (nHidden < b.names.length) hint.append(link("Show none", () => b.names.forEach((n) => hid.add(n))));
     if (kind === "project") {
       $("project-notes").replaceChildren(...p.notes.map((t) => el("div", {}, t)));
     }
