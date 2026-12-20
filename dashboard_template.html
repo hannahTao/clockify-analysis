@@ -83,7 +83,7 @@
 <div class="wrap">
   <header>
     <div>
-      <h1>Time tracked</h1>
+      <h1>Time tracked in Clockify</h1>
       <div class="sub" id="sub"></div>
     </div>
     <div class="picker">
@@ -352,7 +352,7 @@
   }
 
   const first = D.periods[0], last = D.periods[D.periods.length - 1];
-  $("sub").textContent = `${fmt(D.entries)} entries · ${first.label} to ${last.label}`;
+  $("sub").textContent = `${first.label} to ${last.label}`;
   $("footer").textContent =
     `Built ${D.generated}` + (D.synced ? ` · last synced with Clockify ${D.synced}` : "") +
     ` · times in ${D.tz} · use ← → to change period`;
