@@ -25,19 +25,24 @@
   /* Page background: faint smileys over a pale color that follows the card
      you're looking at: warm for projects, cool for tags, lilac for tasks,
      leaf green for the all-periods table. The color is set from the script on scroll. */
+  /* Always reserve the scrollbar's space: if it appeared after the charts were
+     drawn, they'd be too wide and cover the panel beside them. */
+  html { overflow-y: scroll; }
   html { background-color: #f7d4c3; transition: background-color 0.7s ease; }
   body { min-height: 100vh; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='76' height='76' viewBox='0 0 76 76'%3E%3Cg transform='translate%2819 19%29'%3E%3Ccircle r='8' fill='none' stroke='%236b5442' stroke-opacity='0.25' stroke-width='1.4'/%3E%3Ccircle cx='-3' cy='-2' r='1.15' fill='%236b5442' fill-opacity='0.25'/%3E%3Ccircle cx='3' cy='-2' r='1.15' fill='%236b5442' fill-opacity='0.25'/%3E%3Cpath d='M-4 2q4 4 8 0' fill='none' stroke='%236b5442' stroke-opacity='0.25' stroke-width='1.4' stroke-linecap='round'/%3E%3C/g%3E%3Cg transform='translate%2857 57%29'%3E%3Ccircle r='8' fill='none' stroke='%236b5442' stroke-opacity='0.25' stroke-width='1.4'/%3E%3Ccircle cx='-3' cy='-2' r='1.15' fill='%236b5442' fill-opacity='0.25'/%3E%3Ccircle cx='3' cy='-2' r='1.15' fill='%236b5442' fill-opacity='0.25'/%3E%3Cpath d='M-4 2q4 4 8 0' fill='none' stroke='%236b5442' stroke-opacity='0.25' stroke-width='1.4' stroke-linecap='round'/%3E%3C/g%3E%3C/svg%3E"); }
   .wrap { position: relative; z-index: 1; max-width: 1480px; margin: 0 auto; padding: 24px 28px 40px; }
-  /* Title band: a soft gradient from the warm project colors to the cool tag colors. */
+  /* Title band: a soft gradient from the warm project colors to the cool tag colors.
+     It stays at the top of the window while the page scrolls under it. */
+  html { scroll-padding-top: 95px; }
   header {
-    margin-bottom: 18px; display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px;
-    padding: 22px 24px; border-radius: 18px; box-shadow: var(--shadow);
+    position: sticky; top: 0; z-index: 10;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px;
+    /* Full width, with the text lined up with the text inside the cards. */
+    padding: 18px max(46px, calc((100% - 1480px) / 2 + 46px)); box-shadow: 0 2px 14px rgba(64, 42, 28, 0.14);
     background: linear-gradient(100deg, #f8d3c4 0%, #fbe3c3 30%, #f6ecd2 50%, #d4e6ee 72%, #bcd5e6 100%);
   }
-  header .sub { color: #5a4a3e; }
   header select, header button { border-color: rgba(64, 42, 28, 0.12); }
-  h1 { font-size: 22px; margin: 0 0 2px; letter-spacing: -0.01em; }
-  .sub { color: var(--text2); font-size: 13px; }
+  h1 { font-size: 22px; margin: 0; letter-spacing: -0.01em; }
   .picker { display: flex; align-items: center; gap: 6px; }
   .picker label { color: var(--text2); font-size: 13px; margin-right: 4px; }
   select, button {
@@ -107,26 +112,26 @@
 
   @media (max-width: 900px) {
     .wrap { padding: 16px; }
+    header { padding: 14px 34px; }
     .row { grid-template-columns: 1fr; }
     select { min-width: 0; max-width: 60vw; }
   }
 </style>
 </head>
 <body>
-<div class="wrap">
-  <header>
-    <div>
-      <h1>Time Tracked in Clockify ☺</h1>
-      <div class="sub" id="sub"></div>
-    </div>
-    <div class="picker">
-      <label for="period">Period</label>
-      <button class="icon" id="prev" aria-label="Previous period">&#8249;</button>
-      <select id="period"></select>
-      <button class="icon" id="next" aria-label="Next period">&#8250;</button>
-    </div>
-  </header>
+<header>
+  <div>
+    <h1>Time Tracked in Clockify ☺</h1>
+  </div>
+  <div class="picker">
+    <label for="period">Period</label>
+    <button class="icon" id="prev" aria-label="Previous period">&#8249;</button>
+    <select id="period"></select>
+    <button class="icon" id="next" aria-label="Next period">&#8250;</button>
+  </div>
+</header>
 
+<div class="wrap">
   <section class="card" id="project-card">
     <div class="card-head"><h2>Hours per Week by: Project</h2></div>
     <div class="meta" id="project-meta"></div>
@@ -493,8 +498,6 @@
   addEventListener("resize", updateBackground);
   addEventListener("load", updateBackground);   // after the charts have their final heights
 
-  const first = D.periods[0], last = D.periods[D.periods.length - 1];
-  $("sub").textContent = `${first.label} to ${last.label}`;
   $("footer").textContent =
     `Built ${D.generated}` + (D.synced ? ` · last synced with Clockify ${D.synced}` : "") +
     ` · times in ${D.tz} · use ← → to change period`;
