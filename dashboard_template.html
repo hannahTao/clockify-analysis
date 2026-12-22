@@ -89,8 +89,7 @@
   table.heat td { min-width: 72px; }
   table.heat .name { text-align: left; }
   table.heat .rank { color: var(--muted); width: 1%; padding-right: 2px; }
-  table.heat th.col { cursor: pointer; text-align: right; }
-  table.heat th.col:hover { color: var(--text); }
+  table.heat th.col { text-align: right; }
   table.heat th.col .span { display: block; font-weight: 400; color: var(--muted); font-size: 11px; }
   /* Top tasks: one row per week, each task filled with its project's color. */
   table.tasks { width: 100%; table-layout: fixed; min-width: 520px; border-collapse: separate; border-spacing: 4px; margin-top: 4px; }
@@ -197,7 +196,7 @@
   <div id="all-page" hidden>
   <section class="card" id="cmp-card">
     <div class="card-head">
-      <h2>All Periods: Average Hours per Week</h2>
+      <h2 id="cmp-title"></h2>
       <div class="seg" role="group" aria-label="Compare">
         <button id="cmp-project" aria-pressed="true">Projects</button>
         <button id="cmp-tag" aria-pressed="false">Tags</button>
@@ -479,18 +478,16 @@
     const [r, g, bl] = HEAT;
     const t = el("table", { class: "heat" }), thead = el("thead"), hr = el("tr"), body = el("tbody");
     hr.append(el("th", { class: "rank" }, "#"), el("th", { class: "name" }, cmpKind === "project" ? "Project" : "Tag"));
-    D.periods.forEach((p, i) => {
-      const th = el("th", { class: "col", title: "Open " + p.label, tabindex: "0" });
+    D.periods.forEach((p) => {
+      const th = el("th", { class: "col" });
       th.append(document.createTextNode(p.label), el("span", { class: "span" }, p.span));
-      th.onclick = () => select(i);
-      th.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(i); } };
       hr.append(th);
     });
     thead.append(hr);
     rows.forEach((row, k) => {
       const tr = el("tr");
       tr.append(el("td", { class: "rank" }, String(k + 1)), el("td", { class: "name" }, row.name));
-      row.values.forEach((v, i) => {
+      row.values.forEach((v) => {
         const td = el("td", {}, v >= 0.05 ? fmt(v, 1) : "–");
         if (v >= 0.05) {
           const a = 0.1 + 0.8 * (v / max);
@@ -504,8 +501,9 @@
     t.append(thead, body);
     $("cmp-table").replaceChildren(t);
     $("cmp-meta").textContent =
-      `Your ${rows.length} biggest ${cmpKind === "project" ? "projects" : "tags"}, ranked by total hours, most first. ` +
-      "Each period shows average hours per week (excluding breaks); darker means more. Click a period to open it.";
+      "Each period shows average hours per week (excluding breaks); darker means more.";
+    $("cmp-title").textContent =
+      `All-Time ${rows.length} Top ${cmpKind === "project" ? "Projects" : "Tags"} (Ranked by Total Hours)`;
     $("cmp-project").setAttribute("aria-pressed", cmpKind === "project");
     $("cmp-tag").setAttribute("aria-pressed", cmpKind === "tag");
   }

@@ -11,7 +11,7 @@ The dashboard is a single HTML file you open in your browser. It works offline a
 - **Hours per week by project:** stacked weekly bars, with an average-per-week chart beside them. Hover a week to see its breakdown; click a project in the side chart to hide or show it.
 - **Hours per week by tag:** the same view for tags.
 - **Hours per week by top 5 tasks:** the five task titles (entry descriptions) that took the most hours each week, colored by project, with the period's top titles beside them. Switch to "Times logged" to rank by number of entries instead.
-- **All Periods:** its own page, first in the period picker, with a table of average hours per week for your biggest projects or tags in every period, shaded so trends stand out. Click a period to open it.
+- **All Periods:** its own page, first in the period picker, with a table of average hours per week for your biggest projects or tags in every period, shaded so trends stand out.
 
   ![The all-periods table: projects ranked 1 to 12, with average hours per week for each term shaded in green](docs/all-periods.png)
 

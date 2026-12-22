@@ -577,7 +577,7 @@ def average_bars(ax, t: pd.DataFrame, colors: dict, n_weeks: float, title: str):
 # Period data (shared by the dashboard and the PNGs)                          #
 # --------------------------------------------------------------------------- #
 def build_report(df: pd.DataFrame, tz: str, cfg: dict | None, period: str):
-    """Everything the charts need, one dict per period, plus all-time totals."""
+    """Everything the charts need, one dict per period."""
     if df.empty:
         sys.exit("No time entries to analyze.")
     d = prepare(df, tz)
@@ -646,9 +646,7 @@ def build_report(df: pd.DataFrame, tz: str, cfg: dict | None, period: str):
     t_colors = assign_colors([p["t_cols"] for p in periods], TAG_COLORS)
     for p, pc, tc in zip(periods, p_colors, t_colors):
         p["p_colors"], p["t_colors"] = pc, tc
-    totals = {"project": parts.groupby("project")["hours"].sum(),
-              "tag": tags_exploded.groupby("tag")["hours"].sum()}
-    return periods, totals
+    return periods
 
 
 def period_slug(p) -> str:
@@ -739,7 +737,7 @@ def _tasks(p: dict):
             for by in ("hours", "count")}
 
 
-def write_dashboard(periods: list[dict], totals: dict, path: Path, info: dict) -> None:
+def write_dashboard(periods: list[dict], path: Path, info: dict) -> None:
     try:
         from plotly.offline import get_plotlyjs
     except ImportError:
@@ -766,8 +764,10 @@ def write_dashboard(periods: list[dict], totals: dict, path: Path, info: dict) -
             "tag": _block(p["tag"], p["tag_nb"], p["t_cols"], p["t_colors"], p["avg_weeks"]),
         })
     comparison = {}
-    for kind, key in (("project", "proj_nb"), ("tag", "tag_nb")):
-        top = totals[kind].sort_values(ascending=False).head(COMPARE_ROWS).index
+    for kind, all_key, key in (("project", "proj", "proj_nb"), ("tag", "tag", "tag_nb")):
+        # Rank by all-time total hours, breaks included (the averages shown leave them out).
+        hours = pd.concat([p[all_key].sum() for p in periods])
+        top = hours.groupby(level=0).sum().sort_values(ascending=False).head(COMPARE_ROWS).index
         comparison[kind] = [{"name": c, "values": [_r(p[key][c].sum() / p["avg_weeks"]) if c in p[key] else 0.0
                                                    for p in periods]} for c in top]
     # Open on the latest period with at least two weeks of data.
@@ -785,7 +785,7 @@ def write_dashboard(periods: list[dict], totals: dict, path: Path, info: dict) -
 def analyze(df: pd.DataFrame, tz: str, out: Path, cfg: dict | None = None,
             period: str = "quarter", png: bool = False, synced: str | None = None):
     out.mkdir(parents=True, exist_ok=True)
-    periods, totals = build_report(df, tz, cfg, period)
+    periods = build_report(df, tz, cfg, period)
 
     csv_rows = []
     for p in periods:
@@ -802,7 +802,7 @@ def analyze(df: pd.DataFrame, tz: str, out: Path, cfg: dict | None = None,
     synced_txt = None
     if synced:
         synced_txt = f"{pd.Timestamp(synced).tz_convert(tz):%b %-d, %Y %-I:%M %p}"
-    write_dashboard(periods, totals, out / "dashboard.html", {
+    write_dashboard(periods, out / "dashboard.html", {
         "generated": f"{pd.Timestamp.now(tz=tz):%b %-d, %Y %-I:%M %p}",
         "synced": synced_txt, "tz": tz, "entries": int(len(df)),
     })
