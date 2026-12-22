@@ -23,8 +23,8 @@
     font: 14px/1.45 ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   }
   /* Page background: faint smileys over a pale color that follows the card
-     you're looking at: warm for projects, cool for tags, leaf green for the
-     all-periods table. The color is set from the script on scroll. */
+     you're looking at: warm for projects, cool for tags, lilac for tasks,
+     leaf green for the all-periods table. The color is set from the script on scroll. */
   html { background-color: #f7d4c3; transition: background-color 0.7s ease; }
   body { min-height: 100vh; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='76' height='76' viewBox='0 0 76 76'%3E%3Cg transform='translate%2819 19%29'%3E%3Ccircle r='8' fill='none' stroke='%236b5442' stroke-opacity='0.25' stroke-width='1.4'/%3E%3Ccircle cx='-3' cy='-2' r='1.15' fill='%236b5442' fill-opacity='0.25'/%3E%3Ccircle cx='3' cy='-2' r='1.15' fill='%236b5442' fill-opacity='0.25'/%3E%3Cpath d='M-4 2q4 4 8 0' fill='none' stroke='%236b5442' stroke-opacity='0.25' stroke-width='1.4' stroke-linecap='round'/%3E%3C/g%3E%3Cg transform='translate%2857 57%29'%3E%3Ccircle r='8' fill='none' stroke='%236b5442' stroke-opacity='0.25' stroke-width='1.4'/%3E%3Ccircle cx='-3' cy='-2' r='1.15' fill='%236b5442' fill-opacity='0.25'/%3E%3Ccircle cx='3' cy='-2' r='1.15' fill='%236b5442' fill-opacity='0.25'/%3E%3Cpath d='M-4 2q4 4 8 0' fill='none' stroke='%236b5442' stroke-opacity='0.25' stroke-width='1.4' stroke-linecap='round'/%3E%3C/g%3E%3C/svg%3E"); }
   .wrap { position: relative; z-index: 1; max-width: 1480px; margin: 0 auto; padding: 24px 28px 40px; }
@@ -55,6 +55,7 @@
   .card-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px; }
   .card h2 { font-size: 15px; margin: 0; }
   .meta { color: var(--text2); font-size: 12.5px; margin: 2px 0 4px; }
+  [hidden] { display: none !important; }
   .row { display: grid; grid-template-columns: minmax(0, 3.2fr) minmax(250px, 1fr); gap: 8px; }
   .side h3 { font-size: 13px; margin: 6px 0 0; font-weight: 600; }
   .hint { color: var(--muted); font-size: 12px; margin: 0; }
@@ -86,6 +87,20 @@
   table.heat th.col .span { display: block; font-weight: 400; color: var(--muted); font-size: 11px; }
   table.heat .cur { box-shadow: inset 2px 0 0 var(--text), inset -2px 0 0 var(--text); }
   table.heat thead .cur { color: var(--text); box-shadow: inset 2px 2px 0 var(--text), inset -2px 0 0 var(--text); }
+  /* Top tasks: one row per week, each task tinted with its project's color. */
+  table.tasks { width: 100%; table-layout: fixed; min-width: 640px; border-collapse: separate; border-spacing: 4px; margin-top: 4px; }
+  table.tasks th, table.tasks td { border: 0; text-align: left; padding: 5px 9px; }
+  table.tasks th { padding-bottom: 0; }
+  table.tasks th:first-child, table.tasks td:first-child { width: 70px; padding-left: 0; color: var(--text2); }
+  table.tasks td.task { border-radius: 8px; border-left: 4px solid; }
+  .task .t { display: block; overflow: hidden; text-overflow: ellipsis; }
+  .task .n { display: block; color: #555; font-size: 11.5px; }
+  .toplist { margin-top: 10px; font-size: 12.5px; }
+  .toplist .item { margin-bottom: 9px; }
+  .toplist .line { display: flex; justify-content: space-between; gap: 10px; }
+  .toplist .line span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .toplist .line span:last-child { color: var(--text2); white-space: nowrap; }
+  .toplist .bar { height: 8px; margin-top: 3px; min-width: 2px; }
   footer { color: var(--muted); font-size: 12px; margin-top: 8px; }
 
   @media (max-width: 900px) {
@@ -141,6 +156,25 @@
     <details><summary>Show as table</summary><div class="scroll" id="tag-table"></div></details>
   </section>
 
+  <section class="card" id="task-card">
+    <div class="card-head">
+      <h2>Top tasks each week</h2>
+      <div class="seg" role="group" aria-label="Rank tasks by">
+        <button id="task-hours" aria-pressed="true">Hours</button>
+        <button id="task-count" aria-pressed="false">Times logged</button>
+      </div>
+    </div>
+    <div class="meta" id="task-meta"></div>
+    <div class="row" id="task-row">
+      <div class="scroll" id="task-table"></div>
+      <div class="side">
+        <h3 id="task-avg-title"></h3>
+        <div class="toplist" id="task-avg"></div>
+      </div>
+    </div>
+    <div class="empty" id="task-empty" hidden>No entries with a title in this period.</div>
+  </section>
+
   <section class="card" id="cmp-card">
     <div class="card-head">
       <h2>All periods: average hours per week</h2>
@@ -174,7 +208,7 @@
   // (warm) or tag (cool blue/teal) colors resemble.
   const HEAT = [106, 153, 78];
   const hidden = { project: new Set(), tag: new Set() };            // by name, kept across periods
-  let cur = D.default, cmpKind = "project";
+  let cur = D.default, cmpKind = "project", taskBy = "hours";
 
   // ---- period picker ------------------------------------------------------
   const sel = $("period");
@@ -316,6 +350,58 @@
     $(kind + "-table").replaceChildren(t);
   }
 
+  // ---- top tasks ----------------------------------------------------------
+  function renderTasks(p) {
+    const b = p.tasks && p.tasks[taskBy], byHours = taskBy === "hours";
+    $("task-hours").setAttribute("aria-pressed", byHours);
+    $("task-count").setAttribute("aria-pressed", !byHours);
+    $("task-meta").textContent = `${p.label} · task titles with the most ${byHours ? "hours" : "entries"} each week, ` +
+      "colored by project (gray: a project under Other)" +
+      (p.untitled > 0 ? ` · untitled time not shown: ${fmt(p.untitled)} h` : "");
+    $("task-row").hidden = !b;
+    $("task-empty").hidden = !!b;
+    if (!b) return;
+    const times = (n) => `${fmt(n)} time${n === 1 ? "" : "s"}`;
+    const hours = (h) => `${fmt(h, 1)} h`;
+
+    const t = el("table", { class: "tasks" }), thead = el("thead"), hr = el("tr"), body = el("tbody");
+    const cols = Math.max(...b.weeks.map((w) => w.length));
+    hr.append(el("th", {}, "Week"));
+    for (let i = 1; i <= cols; i++) hr.append(el("th", {}, "#" + i));
+    thead.append(hr);
+    b.weeks.forEach((week, w) => {
+      const tr = el("tr");
+      tr.append(el("td", {}, p.labels[w]));
+      for (let i = 0; i < cols; i++) {
+        const k = week[i];
+        if (!k) { tr.append(el("td")); continue; }
+        const td = el("td", { class: "task", title: `${k.name}\n${k.project}\n${hours(k.hours)}, logged ${times(k.count)}` });
+        td.style.borderLeftColor = k.color;
+        td.style.background = k.color + "2e";     // the project color at 18% opacity
+        td.append(el("span", { class: "t" }, k.name), el("span", { class: "n" }, byHours ? hours(k.hours) : times(k.count)));
+        tr.append(td);
+      }
+      body.append(tr);
+    });
+    t.append(thead, body);
+    $("task-table").replaceChildren(t);
+
+    $("task-avg-title").textContent = (byHours ? "Average hours per week" : "Average times per week") +
+      (p.breaks.length ? ", excluding breaks" : "");
+    const max = Math.max(0.01, ...b.avg.map((k) => k[taskBy]));
+    $("task-avg").replaceChildren(...b.avg.map((k) => {
+      const item = el("div", { class: "item", title: `${k.name}\n${k.project}` }), line = el("div", { class: "line" });
+      const bar = el("div", { class: "bar" });
+      bar.style.width = `${(100 * k[taskBy]) / max}%`;
+      bar.style.background = k.color;
+      line.append(el("span", {}, k.name), el("span", {}, byHours ? hours(k.hours) : fmt(k.count, 1)));
+      item.append(line, bar);
+      return item;
+    }));
+  }
+  $("task-hours").onclick = () => { taskBy = "hours"; renderTasks(D.periods[cur]); };
+  $("task-count").onclick = () => { taskBy = "count"; renderTasks(D.periods[cur]); };
+
   // ---- all-periods comparison ---------------------------------------------
   function renderComparison() {
     const rows = D.comparison[cmpKind];
@@ -364,11 +450,12 @@
     $("next").disabled = cur === D.periods.length - 1;
     renderSection("project", p);
     renderSection("tag", p);
+    renderTasks(p);
     renderComparison();
   }
 
   // ---- background color follows the card in view --------------------------
-  const BG = [["project-card", "#f7d4c3"], ["tag-card", "#bdd6e8"], ["cmp-card", "#cde3bd"]];
+  const BG = [["project-card", "#f7d4c3"], ["tag-card", "#bdd6e8"], ["task-card", "#dccfea"], ["cmp-card", "#cde3bd"]];
   let bgQueued = false;
   function updateBackground() {
     bgQueued = false;

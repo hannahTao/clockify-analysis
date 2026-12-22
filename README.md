@@ -10,6 +10,7 @@ The dashboard is a single HTML file you open in your browser. It works offline a
 - **A period picker:** step through your history one period at a time with the arrows or the ← → keys.
 - **Hours per week by project:** stacked weekly bars, with an average-per-week chart beside them. Hover a week to see its breakdown; click a project in the side chart to hide or show it.
 - **Hours per week by tag:** the same view for tags.
+- **Top tasks each week:** the five task titles (entry descriptions) that took the most hours each week, colored by project, with the period's top titles beside them. Switch to "Times logged" to rank by number of entries instead.
 - **All periods:** a table of average hours per week for your biggest projects or tags in every period, shaded so trends stand out. Click a period to jump to it.
 
   ![The all-periods table: projects ranked 1 to 12, with average hours per week for each term shaded in green](docs/all-periods.png)
@@ -129,6 +130,7 @@ Each day is assigned to the period it falls in, so a week that crosses a boundar
 
 - Each chart shows the **7 biggest projects or tags** for that period, ranked by break-free hours. The rest are grouped as "Other".
 - An entry with **several tags** counts in full for each of them. So in a week with multi-tag entries, the tag bars add up to more than the hours you tracked.
+- **Task titles** that differ only in capitalization or spacing count as the same task. Entries without a title are left off the top tasks view.
 - **Untagged time** is left off the tag panel; its total appears in the panel title.
 - **Colors:** projects use a warm palette and tags a cool one (`PROJECT_COLORS` and `TAG_COLORS` in the script). A project or tag keeps its color from one period to the next where it can, so switching periods doesn't recolor everything.
 - **Long periods** (more than 30 weeks, e.g. `--period year`) label every other week.

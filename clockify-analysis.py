@@ -408,17 +408,20 @@ def prepare(df: pd.DataFrame, tz: str) -> pd.DataFrame:
 
 
 def split_by_day(d: pd.DataFrame) -> pd.DataFrame:
-    """Split entries at midnight -> (day, hours, project, tags), so an entry
-    that crosses into a new week is counted in both weeks correctly."""
+    """Split entries at midnight -> (day, hours, project, tags, title, entry), so
+    an entry that crosses into a new week is counted in both weeks correctly.
+    `entry` numbers the original entries, to count them after the split."""
     rows = []
-    for s, e, proj, tags in zip(d["start_local"], d["end_local"], d["project"], d["tags"]):
+    for i, (s, e, proj, tags, desc) in enumerate(zip(
+            d["start_local"], d["end_local"], d["project"], d["tags"], d["description"].fillna(""))):
+        title = " ".join(str(desc).split())
         cur = s
         while cur < e:
             day = cur.normalize()
             nxt = min(day + pd.Timedelta(days=1), e)
-            rows.append((day, (nxt - cur).total_seconds() / 3600, proj, tags))
+            rows.append((day, (nxt - cur).total_seconds() / 3600, proj, tags, title, i))
             cur = nxt
-    out = pd.DataFrame(rows, columns=["day", "hours", "project", "tags"])
+    out = pd.DataFrame(rows, columns=["day", "hours", "project", "tags", "title", "entry"])
     out["week"] = out["day"] - pd.to_timedelta(out["day"].dt.dayofweek, unit="D")  # Monday
     return out
 
@@ -635,6 +638,7 @@ def build_report(df: pd.DataFrame, tz: str, cfg: dict | None, period: str):
             untagged=sem.loc[sem["tags"] == "", "hours"].sum(),
             multi_tag=bool(sem["tags"].str.contains("|", regex=False).any()),
             proj=proj, proj_nb=proj_nb, tag=tag, tag_nb=tag_nb,
+            sem=sem, sem_nb=sem_nb,
             p_cols=list(fold_other(proj, rank=proj_nb.sum()).columns),
             t_cols=list(fold_other(tag, rank=tag_nb.sum()).columns) if tag.shape[1] else [],
         ))
@@ -688,6 +692,8 @@ def render_png(p: dict, plt, out: Path) -> Path:
 # --------------------------------------------------------------------------- #
 DASHBOARD_TEMPLATE = HERE / "dashboard_template.html"
 COMPARE_ROWS = 12   # projects/tags in the all-periods table
+WEEK_TASKS = 5      # task titles per week in the top-tasks table
+PERIOD_TASKS = 10   # task titles in the list beside it
 
 
 def _r(x) -> float:
@@ -701,6 +707,36 @@ def _block(t: pd.DataFrame, t_nb: pd.DataFrame, cols: list[str], colors: dict, a
     return {"names": cols, "colors": [colors[c] for c in cols],
             "weekly": [[_r(v) for v in st[c]] for c in cols],
             "avg": [_r(nb[c].sum() / avg_weeks) for c in cols]}
+
+
+def _tasks(p: dict):
+    """Top task titles (entry descriptions) for each week and for the period,
+    by hours and by number of entries. Titles that differ only in case or
+    spacing count as one; each takes the color of its biggest project."""
+    sem = p["sem"][p["sem"]["title"] != ""].copy()
+    if sem.empty:
+        return None
+    sem["key"] = sem["title"].str.casefold()
+    name = sem.groupby("key")["title"].agg(lambda s: s.value_counts().index[0])
+    proj = sem.groupby(["key", "project"])["hours"].sum().reset_index().sort_values("hours")
+    proj = proj.drop_duplicates("key", keep="last").set_index("key")["project"]
+
+    def stats(x):
+        return x.groupby("key").agg(hours=("hours", "sum"), count=("entry", "nunique"))
+
+    def top(st, by, n, per=1.0):
+        other = "count" if by == "hours" else "hours"
+        st = st.sort_values([by, other], ascending=False, kind="stable").head(n)
+        return [{"name": name[k], "project": proj.get(k, ""),
+                 "color": p["p_colors"].get(proj.get(k), OTHER_GRAY),
+                 "hours": _r(h / per), "count": _r(c / per)}
+                for k, h, c in zip(st.index, st["hours"], st["count"])]
+
+    by_week = {w: stats(x) for w, x in sem.groupby("week")}
+    nb = stats(sem[sem["day"].isin(p["sem_nb"]["day"])])
+    return {by: {"weeks": [top(by_week[w], by, WEEK_TASKS) if w in by_week else [] for w in p["weeks"]],
+                 "avg": top(nb, by, PERIOD_TASKS, p["avg_weeks"])}
+            for by in ("hours", "count")}
 
 
 def write_dashboard(periods: list[dict], totals: dict, path: Path, info: dict) -> None:
@@ -725,6 +761,8 @@ def write_dashboard(periods: list[dict], totals: dict, path: Path, info: dict) -
                        for name, b0, b1, hrs in p["breaks"]],
             "notes": p["notes"],
             "project": _block(p["proj"], p["proj_nb"], p["p_cols"], p["p_colors"], p["avg_weeks"]),
+            "tasks": _tasks(p),
+            "untitled": _r(p["sem"].loc[p["sem"]["title"] == "", "hours"].sum()),
             "tag": _block(p["tag"], p["tag_nb"], p["t_cols"], p["t_colors"], p["avg_weeks"]),
         })
     comparison = {}
