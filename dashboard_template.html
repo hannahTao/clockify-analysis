@@ -87,14 +87,16 @@
   table.heat th.col .span { display: block; font-weight: 400; color: var(--muted); font-size: 11px; }
   table.heat .cur { box-shadow: inset 2px 0 0 var(--text), inset -2px 0 0 var(--text); }
   table.heat thead .cur { color: var(--text); box-shadow: inset 2px 2px 0 var(--text), inset -2px 0 0 var(--text); }
-  /* Top tasks: one row per week, each task tinted with its project's color. */
-  table.tasks { width: 100%; table-layout: fixed; min-width: 640px; border-collapse: separate; border-spacing: 4px; margin-top: 4px; }
+  /* Top tasks: one row per week, each task filled with its project's color. */
+  table.tasks { width: 100%; table-layout: fixed; min-width: 520px; border-collapse: separate; border-spacing: 4px; margin-top: 4px; }
   table.tasks th, table.tasks td { border: 0; text-align: left; padding: 5px 9px; }
   table.tasks th { padding-bottom: 0; }
   table.tasks th:first-child, table.tasks td:first-child { width: 70px; padding-left: 0; color: var(--text2); }
-  table.tasks td.task { border-radius: 8px; border-left: 4px solid; }
+  table.tasks td.task { border-radius: 8px; }
   .task .t { display: block; overflow: hidden; text-overflow: ellipsis; }
-  .task .n { display: block; color: #555; font-size: 11.5px; }
+  .task .n { display: block; opacity: 0.85; font-size: 11.5px; }
+  .key { white-space: nowrap; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: -1px; }
   .toplist { margin-top: 10px; font-size: 12.5px; }
   .toplist .item { margin-bottom: 9px; }
   .toplist .line { display: flex; justify-content: space-between; gap: 10px; }
@@ -126,7 +128,7 @@
   </header>
 
   <section class="card" id="project-card">
-    <div class="card-head"><h2>Hours per week by project</h2></div>
+    <div class="card-head"><h2>Hours per Week by: Project</h2></div>
     <div class="meta" id="project-meta"></div>
     <div class="row" id="project-row">
       <div id="project-weekly"></div>
@@ -142,7 +144,7 @@
   </section>
 
   <section class="card" id="tag-card">
-    <div class="card-head"><h2>Hours per week by tag</h2></div>
+    <div class="card-head"><h2>Hours per Week by: Tag</h2></div>
     <div class="meta" id="tag-meta"></div>
     <div class="row" id="tag-row">
       <div id="tag-weekly"></div>
@@ -158,7 +160,7 @@
 
   <section class="card" id="task-card">
     <div class="card-head">
-      <h2>Top tasks each week</h2>
+      <h2 id="task-title">Hours per Week by: Top 5 Tasks</h2>
       <div class="seg" role="group" aria-label="Rank tasks by">
         <button id="task-hours" aria-pressed="true">Hours</button>
         <button id="task-count" aria-pressed="false">Times logged</button>
@@ -177,7 +179,7 @@
 
   <section class="card" id="cmp-card">
     <div class="card-head">
-      <h2>All periods: average hours per week</h2>
+      <h2>All Periods: Average Hours per Week</h2>
       <div class="seg" role="group" aria-label="Compare">
         <button id="cmp-project" aria-pressed="true">Projects</button>
         <button id="cmp-tag" aria-pressed="false">Tags</button>
@@ -351,13 +353,33 @@
   }
 
   // ---- top tasks ----------------------------------------------------------
+  // Black or white text, whichever contrasts more with a #rrggbb background.
+  function inkOn(hex) {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    return 1.05 / (lum + 0.05) > (lum + 0.05) / 0.06 ? "#fff" : "#191919";
+  }
   function renderTasks(p) {
     const b = p.tasks && p.tasks[taskBy], byHours = taskBy === "hours";
     $("task-hours").setAttribute("aria-pressed", byHours);
     $("task-count").setAttribute("aria-pressed", !byHours);
-    $("task-meta").textContent = `${p.label} · task titles with the most ${byHours ? "hours" : "entries"} each week, ` +
-      "colored by project (gray: a project under Other)" +
-      (p.untitled > 0 ? ` · untitled time not shown: ${fmt(p.untitled)} h` : "");
+    $("task-title").textContent = `${byHours ? "Hours" : "Times Logged"} per Week by: Top 5 Tasks`;
+    const meta = $("task-meta");
+    meta.replaceChildren(`${p.label} · task titles with the most ${byHours ? "hours" : "entries"} each week, colored by project`);
+    if (b) {
+      // Mini legend: only the projects whose colors appear in this view, in the project chart's order.
+      const used = new Set([...b.weeks.flat(), ...b.avg].map((k) => k.color));
+      const keys = p.project.names.map((n, i) => [n, p.project.colors[i]]).filter(([, c]) => used.has(c));
+      meta.append(" (");
+      keys.forEach(([n, c], i) => {
+        const key = el("span", { class: "key" }), dot = el("span", { class: "dot" });
+        dot.style.background = c;
+        key.append(dot, ` = ${n}${i < keys.length - 1 ? "," : ")"}`);
+        meta.append(key, " ");
+      });
+    }
+    if (p.untitled > 0) meta.append(` · untitled time not shown: ${fmt(p.untitled)} h`);
     $("task-row").hidden = !b;
     $("task-empty").hidden = !!b;
     if (!b) return;
@@ -376,8 +398,8 @@
         const k = week[i];
         if (!k) { tr.append(el("td")); continue; }
         const td = el("td", { class: "task", title: `${k.name}\n${k.project}\n${hours(k.hours)}, logged ${times(k.count)}` });
-        td.style.borderLeftColor = k.color;
-        td.style.background = k.color + "2e";     // the project color at 18% opacity
+        td.style.background = k.color;
+        td.style.color = inkOn(k.color);
         td.append(el("span", { class: "t" }, k.name), el("span", { class: "n" }, byHours ? hours(k.hours) : times(k.count)));
         tr.append(td);
       }
@@ -386,8 +408,7 @@
     t.append(thead, body);
     $("task-table").replaceChildren(t);
 
-    $("task-avg-title").textContent = (byHours ? "Average hours per week" : "Average times per week") +
-      (p.breaks.length ? ", excluding breaks" : "");
+    $("task-avg-title").textContent = p.breaks.length ? "Average per week, excluding breaks" : "Average per week";
     const max = Math.max(0.01, ...b.avg.map((k) => k[taskBy]));
     $("task-avg").replaceChildren(...b.avg.map((k) => {
       const item = el("div", { class: "item", title: `${k.name}\n${k.project}` }), line = el("div", { class: "line" });
