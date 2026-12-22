@@ -408,7 +408,8 @@
     t.append(thead, body);
     $("task-table").replaceChildren(t);
 
-    $("task-avg-title").textContent = p.breaks.length ? "Average per week, excluding breaks" : "Average per week";
+    $("task-avg-title").textContent =
+      (p.breaks.length ? "Average per week, excluding breaks" : "Average per week") + " (only for top tasks this period)";
     const max = Math.max(0.01, ...b.avg.map((k) => k[taskBy]));
     $("task-avg").replaceChildren(...b.avg.map((k) => {
       const item = el("div", { class: "item", title: `${k.name}\n${k.project}` }), line = el("div", { class: "line" });
