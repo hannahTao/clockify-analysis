@@ -222,7 +222,7 @@
 
   // ---- period picker ------------------------------------------------------
   const sel = $("period");
-  D.periods.forEach((p, i) => sel.add(new Option(`${p.label}  ·  ${p.span}`, i)));
+  D.periods.forEach((p, i) => sel.add(new Option(`${p.label} (${p.span})`, i)));
   sel.onchange = () => select(+sel.value);
   $("prev").onclick = () => select(cur - 1);
   $("next").onclick = () => select(cur + 1);
