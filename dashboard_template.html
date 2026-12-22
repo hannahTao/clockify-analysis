@@ -43,6 +43,8 @@
   }
   header select, header button { border-color: rgba(64, 42, 28, 0.12); }
   h1 { font-size: 22px; margin: 0; letter-spacing: -0.01em; }
+  h1 button, h1 button:not(:disabled):hover { border: 0; padding: 0; background: none; font: inherit; letter-spacing: inherit; cursor: pointer; }
+  h1 button:hover { opacity: 0.7; }
   .picker { display: flex; align-items: center; gap: 6px; }
   .picker label { color: var(--text2); font-size: 13px; margin-right: 4px; }
   select, button {
@@ -126,7 +128,7 @@
 <body>
 <header>
   <div>
-    <h1>Time Tracked in Clockify ☺</h1>
+    <h1><button id="home" title="Go to All Periods">Time Tracked in Clockify ☺</button></h1>
   </div>
   <div class="picker">
     <label for="period">Period</label>
@@ -238,6 +240,7 @@
   sel.add(new Option("All Periods", ALL));
   D.periods.forEach((p, i) => sel.add(new Option(`${p.label} (${p.span})`, i)));
   sel.onchange = () => select(+sel.value);
+  $("home").onclick = () => { select(ALL); scrollTo(0, 0); };
   $("prev").onclick = () => select(cur - 1);
   $("next").onclick = () => select(cur + 1);
   document.addEventListener("keydown", (e) => {
