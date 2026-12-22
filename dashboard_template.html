@@ -104,6 +104,12 @@
   .task .n { display: block; opacity: 0.85; font-size: 11.5px; }
   .key { white-space: nowrap; }
   .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: -1px; }
+  /* Hover box for the tasks, styled like the charts' own. */
+  #tip { position: fixed; z-index: 20; pointer-events: none; max-width: 320px; padding: 6px 9px;
+         background: #fff; border: 1px solid #ddd; color: var(--text); font-size: 12px; line-height: 1.45;
+         box-shadow: 0 2px 8px rgba(64, 42, 28, 0.12); }
+  #tip b { display: block; overflow-wrap: anywhere; }
+  table.tasks td.task:hover { box-shadow: 0 0 0 2px rgba(25, 25, 25, 0.55); }
   .toplist { margin-top: 10px; font-size: 12.5px; }
   .toplist .item { margin-bottom: 9px; }
   .toplist .line { display: flex; justify-content: space-between; gap: 10px; }
@@ -199,6 +205,8 @@
 
   <footer id="footer"></footer>
 </div>
+
+<div id="tip" hidden></div>
 
 <script type="application/json" id="dashboard-data">__DASHBOARD_DATA__</script>
 <script>
@@ -366,7 +374,29 @@
     const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
     return 1.05 / (lum + 0.05) > (lum + 0.05) / 0.06 ? "#fff" : "#191919";
   }
+  // Show a hover box beside the pointer right away (a title attribute makes you wait).
+  const tip = $("tip");
+  function addTip(node, k, detail) {
+    const place = (e) => {
+      const r = tip.getBoundingClientRect(), gap = 14;
+      const x = e.clientX + gap + r.width > innerWidth - 8 ? e.clientX - gap - r.width : e.clientX + gap;
+      const y = e.clientY + gap + r.height > innerHeight - 8 ? e.clientY - gap - r.height : e.clientY + gap;
+      tip.style.left = Math.max(8, x) + "px";
+      tip.style.top = Math.max(8, y) + "px";
+    };
+    node.onmouseenter = (e) => {
+      const dot = el("span", { class: "dot" }), proj = el("div");
+      dot.style.background = k.color;
+      proj.append(dot, " " + k.project);
+      tip.replaceChildren(el("b", {}, k.name), proj, el("div", {}, detail));
+      tip.hidden = false;
+      place(e);
+    };
+    node.onmousemove = place;
+    node.onmouseleave = () => { tip.hidden = true; };
+  }
   function renderTasks(p) {
+    tip.hidden = true;
     const b = p.tasks && p.tasks[taskBy], byHours = taskBy === "hours";
     $("task-hours").setAttribute("aria-pressed", byHours);
     $("task-count").setAttribute("aria-pressed", !byHours);
@@ -403,7 +433,8 @@
       for (let i = 0; i < cols; i++) {
         const k = week[i];
         if (!k) { tr.append(el("td")); continue; }
-        const td = el("td", { class: "task", title: `${k.name}\n${k.project}\n${hours(k.hours)}, logged ${times(k.count)}` });
+        const td = el("td", { class: "task" });
+        addTip(td, k, `${hours(k.hours)}, logged ${times(k.count)}`);
         td.style.background = k.color;
         td.style.color = inkOn(k.color);
         td.append(el("span", { class: "t" }, k.name), el("span", { class: "n" }, byHours ? hours(k.hours) : times(k.count)));
@@ -418,12 +449,13 @@
       (p.breaks.length ? "Average per week, excluding breaks" : "Average per week") + " (only for top tasks this period)";
     const max = Math.max(0.01, ...b.avg.map((k) => k[taskBy]));
     $("task-avg").replaceChildren(...b.avg.map((k) => {
-      const item = el("div", { class: "item", title: `${k.name}\n${k.project}` }), line = el("div", { class: "line" });
+      const item = el("div", { class: "item" }), line = el("div", { class: "line" });
       const bar = el("div", { class: "bar" });
       bar.style.width = `${(100 * k[taskBy]) / max}%`;
       bar.style.background = k.color;
       line.append(el("span", {}, k.name), el("span", {}, byHours ? hours(k.hours) : fmt(k.count, 1)));
       item.append(line, bar);
+      addTip(item, k, `${hours(k.hours)} per week, logged ${fmt(k.count, 1)} times per week`);
       return item;
     }));
   }
@@ -495,6 +527,7 @@
     for (const [id, c] of BG) if (atBottom || $(id).getBoundingClientRect().top <= mid) color = c;
     document.documentElement.style.backgroundColor = color;
   }
+  addEventListener("scroll", () => { tip.hidden = true; }, { passive: true });
   addEventListener("scroll", () => { if (!bgQueued) { bgQueued = true; requestAnimationFrame(updateBackground); } },
                    { passive: true });
   addEventListener("resize", updateBackground);
