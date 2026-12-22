@@ -24,7 +24,7 @@
   }
   /* Page background: faint smileys over a pale color that follows the card
      you're looking at: warm for projects, cool for tags, lilac for tasks,
-     leaf green for the all-periods table. The color is set from the script on scroll. */
+     leaf green for the all-periods page. The color is set from the script on scroll. */
   /* Always reserve the scrollbar's space: if it appeared after the charts were
      drawn, they'd be too wide and cover the panel beside them. */
   html { overflow-y: scroll; }
@@ -92,8 +92,6 @@
   table.heat th.col { cursor: pointer; text-align: right; }
   table.heat th.col:hover { color: var(--text); }
   table.heat th.col .span { display: block; font-weight: 400; color: var(--muted); font-size: 11px; }
-  table.heat .cur { box-shadow: inset 2px 0 0 var(--text), inset -2px 0 0 var(--text); }
-  table.heat thead .cur { color: var(--text); box-shadow: inset 2px 2px 0 var(--text), inset -2px 0 0 var(--text); }
   /* Top tasks: one row per week, each task filled with its project's color. */
   table.tasks { width: 100%; table-layout: fixed; min-width: 520px; border-collapse: separate; border-spacing: 4px; margin-top: 4px; }
   table.tasks th, table.tasks td { border: 0; text-align: left; padding: 5px 9px; }
@@ -140,6 +138,8 @@
 </header>
 
 <div class="wrap">
+  <!-- One period at a time -->
+  <div id="period-page">
   <div class="length" id="length"></div>
 
   <section class="card" id="project-card">
@@ -191,6 +191,10 @@
     <div class="empty" id="task-empty" hidden>No entries with a title in this period.</div>
   </section>
 
+  </div>
+
+  <!-- "All Periods" in the picker -->
+  <div id="all-page" hidden>
   <section class="card" id="cmp-card">
     <div class="card-head">
       <h2>All Periods: Average Hours per Week</h2>
@@ -202,6 +206,7 @@
     <div class="meta" id="cmp-meta"></div>
     <div class="scroll" id="cmp-table"></div>
   </section>
+  </div>
 
   <footer id="footer"></footer>
 </div>
@@ -230,6 +235,8 @@
 
   // ---- period picker ------------------------------------------------------
   const sel = $("period");
+  const ALL = -1;      // the picker's first choice: the all-periods page
+  sel.add(new Option("All Periods", ALL));
   D.periods.forEach((p, i) => sel.add(new Option(`${p.label} (${p.span})`, i)));
   sel.onchange = () => select(+sel.value);
   $("prev").onclick = () => select(cur - 1);
@@ -240,9 +247,12 @@
     if (e.key === "ArrowRight") select(cur + 1);
   });
   function select(i) {
-    if (i < 0 || i >= D.periods.length || i === cur) return;
+    if (i < ALL || i >= D.periods.length || i === cur) return;
+    const newPage = i === ALL || cur === ALL;
     cur = i;
     render();
+    if (newPage) scrollTo(0, 0);
+    updateBackground();
   }
 
   // Length of a period, e.g. "15.9 weeks, or 111 days".
@@ -470,7 +480,7 @@
     const t = el("table", { class: "heat" }), thead = el("thead"), hr = el("tr"), body = el("tbody");
     hr.append(el("th", { class: "rank" }, "#"), el("th", { class: "name" }, cmpKind === "project" ? "Project" : "Tag"));
     D.periods.forEach((p, i) => {
-      const th = el("th", { class: "col" + (i === cur ? " cur" : ""), title: "Show " + p.label, tabindex: "0" });
+      const th = el("th", { class: "col", title: "Open " + p.label, tabindex: "0" });
       th.append(document.createTextNode(p.label), el("span", { class: "span" }, p.span));
       th.onclick = () => select(i);
       th.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(i); } };
@@ -481,7 +491,7 @@
       const tr = el("tr");
       tr.append(el("td", { class: "rank" }, String(k + 1)), el("td", { class: "name" }, row.name));
       row.values.forEach((v, i) => {
-        const td = el("td", { class: i === cur ? "cur" : "" }, v >= 0.05 ? fmt(v, 1) : "–");
+        const td = el("td", {}, v >= 0.05 ? fmt(v, 1) : "–");
         if (v >= 0.05) {
           const a = 0.1 + 0.8 * (v / max);
           td.style.background = `rgba(${r},${g},${bl},${a.toFixed(3)})`;
@@ -495,7 +505,7 @@
     $("cmp-table").replaceChildren(t);
     $("cmp-meta").textContent =
       `Your ${rows.length} biggest ${cmpKind === "project" ? "projects" : "tags"}, ranked by total hours, most first. ` +
-      "Each period shows average hours per week (excluding breaks); darker means more. Click a period to show it above.";
+      "Each period shows average hours per week (excluding breaks); darker means more. Click a period to open it.";
     $("cmp-project").setAttribute("aria-pressed", cmpKind === "project");
     $("cmp-tag").setAttribute("aria-pressed", cmpKind === "tag");
   }
@@ -504,19 +514,23 @@
 
   // ---- page ---------------------------------------------------------------
   function render() {
-    const p = D.periods[cur];
     sel.value = cur;
-    $("prev").disabled = cur === 0;
+    $("prev").disabled = cur === ALL;
     $("next").disabled = cur === D.periods.length - 1;
+    tip.hidden = true;
+    $("period-page").hidden = cur === ALL;   // before drawing: charts size themselves to their space
+    $("all-page").hidden = cur !== ALL;
+    if (cur === ALL) { renderComparison(); return; }
+    const p = D.periods[cur];
     $("length").textContent = length(p);
     renderSection("project", p);
     renderSection("tag", p);
     renderTasks(p);
-    renderComparison();
   }
 
   // ---- background color follows the card in view --------------------------
-  const BG = [["project-card", "#f7d4c3"], ["tag-card", "#bdd6e8"], ["task-card", "#dccfea"], ["cmp-card", "#cde3bd"]];
+  const BG = [["project-card", "#f7d4c3"], ["tag-card", "#bdd6e8"], ["task-card", "#dccfea"]];
+  const BG_ALL = "#cde3bd";
   let bgQueued = false;
   function updateBackground() {
     bgQueued = false;
@@ -525,7 +539,7 @@
     const atBottom = scrollY > 0 && scrollY + innerHeight >= document.documentElement.scrollHeight - 4;
     let color = BG[0][1];
     for (const [id, c] of BG) if (atBottom || $(id).getBoundingClientRect().top <= mid) color = c;
-    document.documentElement.style.backgroundColor = color;
+    document.documentElement.style.backgroundColor = cur === ALL ? BG_ALL : color;
   }
   addEventListener("scroll", () => { tip.hidden = true; }, { passive: true });
   addEventListener("scroll", () => { if (!bgQueued) { bgQueued = true; requestAnimationFrame(updateBackground); } },
