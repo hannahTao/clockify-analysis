@@ -3,4 +3,3 @@ pyarrow
 plotly>=5.0      # only its bundled JavaScript, embedded in the dashboard
 requests
 keyring
-matplotlib>=3.7  # only for --png

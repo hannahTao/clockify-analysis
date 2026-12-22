@@ -2,7 +2,7 @@
 """
 Pull your full Clockify time-tracking history, cache it locally, and chart
 hours per week by project and by tag in an interactive HTML dashboard
-(output/dashboard.html; add --png for static images too). Periods are
+(output/dashboard.html). Periods are
 calendar quarters (or months/years, --period), or terms from a terms file
 such as examples/mit_terms.json (--terms).
 
@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
 import time
 from datetime import datetime, timedelta, timezone
@@ -302,7 +301,7 @@ def load_terms_config(path: Path | None) -> dict | None:
     if path is None or not path.exists():
         return None
     try:
-        cfg = json.loads(path.read_text())
+        cfg = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         sys.exit(f"{path} is not valid JSON: {exc}")
     def dates(items, what):
@@ -324,6 +323,16 @@ def load_terms_config(path: Path | None) -> dict | None:
             sys.exit(f"{path}: terms '{n1}' and '{n2}' overlap")
     print(f"Using terms from {path} ({len(cfg['terms'])} terms, {len(cfg['breaks'])} breaks)")
     return cfg
+
+
+def fmt_day(d) -> str:
+    """'Sep 8'. Not strftime's %-d, which Windows doesn't support."""
+    return f"{d:%b} {d.day}"
+
+
+def fmt_time(t) -> str:
+    """'Sep 8, 2026 2:33 PM'."""
+    return f"{fmt_day(t)}, {t.year} {t.hour % 12 or 12}:{t:%M %p}"
 
 
 def breaks_within(start: pd.Timestamp, end: pd.Timestamp, breaks):
@@ -370,7 +379,7 @@ def build_periods(d: pd.DataFrame, cfg: dict | None, period: str, first_day, las
                 if start <= last_day:
                     how = (f"last entry matching end_marker" if logged is not None
                            else "configured end (no end_marker entry logged)")
-                    print(f"  {name} {start.year} ends {(logged or end):%a %b %-d, %Y} ({how})")
+                    print(f"  {name} {start.year} ends {(logged or end):%a} {fmt_day(logged or end)}, {(logged or end).year} ({how})")
                 end = logged if logged is not None else end
             if prev_end is not None and start > prev_end + pd.Timedelta(days=1):
                 gap = gap_names.get(name, "Between terms")
@@ -443,9 +452,8 @@ def tag_parts(parts: pd.DataFrame) -> tuple[pd.DataFrame, float]:
 
 
 # --------------------------------------------------------------------------- #
-# Charts                                                                      #
+# Chart colors and grouping                                                   #
 # --------------------------------------------------------------------------- #
-TEXT, TEXT2, GRID = "#191919", "#666666", "#e6e6e6"
 OTHER_GRAY = "#b3b3b3"
 # Projects in warm "sunset" tones, tags in cool "ocean" tones, so the two
 # breakdowns are easy to tell apart. Each list is used in order: the first
@@ -455,23 +463,6 @@ PROJECT_COLORS = ["#e76f51", "#f4a261", "#e9c46a", "#b5838d",
 TAG_COLORS = ["#1d3557", "#457b9d", "#2a9d8f", "#8ab6d6",
               "#5e548e", "#3d7c6e", "#a8dadc", "#4f6d7a"]
 TOP_N = 7   # categories with their own color per chart; the rest go to "Other"
-
-
-def setup_matplotlib():
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-    plt.rcParams.update({
-        "figure.facecolor": "white", "axes.facecolor": "white", "savefig.facecolor": "white",
-        "axes.edgecolor": GRID, "axes.labelcolor": TEXT2, "text.color": TEXT,
-        "xtick.color": TEXT2, "ytick.color": TEXT2,
-        "axes.spines.top": False, "axes.spines.right": False,
-        "axes.grid": True, "grid.color": "#eeeeee", "grid.linewidth": 0.8,
-        "axes.axisbelow": True, "font.size": 10,
-        "axes.titlesize": 12, "axes.titleweight": "semibold", "axes.titlelocation": "left",
-        "legend.frameon": False,
-    })
-    return plt
 
 
 def fold_other(t: pd.DataFrame, rank: pd.Series | None = None, n: int = TOP_N) -> pd.DataFrame:
@@ -527,54 +518,8 @@ def assign_colors(col_lists: list[list[str]], palette: list[str]) -> list[dict[s
     return out
 
 
-def stacked_weeks(ax, t: pd.DataFrame, title: str, colors: dict, xlabels: list[str],
-                  breaks=()):
-    import numpy as np
-    x = np.arange(len(t))
-    bottom = np.zeros(len(t))
-    for col in t.columns:
-        ax.bar(x, t[col].values, bottom=bottom, width=0.8, color=colors[col],
-               edgecolor="white", linewidth=1)
-        bottom += t[col].values
-    for xi, v in zip(x, bottom):       # weekly total above each bar
-        if v > 0:
-            ax.text(xi, v, f"{v:.0f}" if v >= 1 else f"{v:.1f}", ha="center", va="bottom", fontsize=7.5, color=TEXT2)
-    step = 2 if len(t) > 30 else 1     # long periods (e.g. a year): label every other week
-    ax.set_xticks(x[::step], xlabels[::step], rotation=45, ha="right", fontsize=8.5)
-    ax.set_xlim(-0.6, len(t) - 0.4)
-    top = max(bottom.max(), 1) * 1.16
-    ax.set_ylim(0, top)
-    week0 = t.index[0]
-    for name, b0, b1 in breaks:          # shade break days; each bar spans its week
-        x0 = (b0 - week0).days / 7 - 0.5
-        x1 = ((b1 - week0).days + 1) / 7 - 0.5
-        ax.axvspan(x0, x1, color="#ebe7e1", zorder=0, linewidth=0)
-        ax.text((x0 + x1) / 2, top * 0.985, name, ha="center", va="top", fontsize=8, color=TEXT2)
-    ax.grid(axis="x", visible=False)
-    ax.set_ylabel("Hours")
-    ax.set_title(title)
-
-
-def average_bars(ax, t: pd.DataFrame, colors: dict, n_weeks: float, title: str):
-    """Average hours/week per category; same colors and order as the stack,
-    so it doubles as the legend. n_weeks = days counted / 7, so partial weeks
-    at the period's edges don't drag the average down."""
-    avg = t.sum() / n_weeks
-    y = range(len(avg))
-    ax.barh(list(y), avg.values, height=0.7, color=[colors[c] for c in avg.index])
-    ax.set_yticks(list(y), avg.index, fontsize=9.5, color=TEXT)
-    ax.invert_yaxis()
-    for yi, v in zip(y, avg.values):
-        ax.text(v, yi, f"  {v:.1f} h", va="center", fontsize=9, color=TEXT2)
-    ax.set_xlim(0, max(avg.max(), 0.1) * 1.35)
-    ax.grid(axis="y", visible=False)
-    ax.tick_params(axis="y", length=0)
-    ax.set_xlabel("Hours per week")
-    ax.set_title(title)
-
-
 # --------------------------------------------------------------------------- #
-# Period data (shared by the dashboard and the PNGs)                          #
+# Period data                                                                 #
 # --------------------------------------------------------------------------- #
 def build_report(df: pd.DataFrame, tz: str, cfg: dict | None, period: str):
     """Everything the charts need, one dict per period."""
@@ -608,7 +553,7 @@ def build_report(df: pd.DataFrame, tz: str, cfg: dict | None, period: str):
         for w in weeks:
             part = bool(w < t_start or w + pd.Timedelta(days=6) > end)
             partial.append(part)
-            xlabels.append(f"{max(w, t_start):%b %-d}" + ("*" if part else ""))
+            xlabels.append(f"{fmt_day(max(w, t_start))}" + ("*" if part else ""))
 
         sem_nb = sem[~sem["day"].isin(break_days)]
         sem_tags = tags_exploded[tags_exploded["term"] == label]
@@ -626,11 +571,11 @@ def build_report(df: pd.DataFrame, tz: str, cfg: dict | None, period: str):
         if any(partial):
             notes.append("* Partial week: the period starts or ends partway through it.")
         for name, b0, b1, hrs in brk_info:
-            notes.append(f"Shaded: {name} ({b0:%b %-d} – {b1:%b %-d}, {hrs:,.0f} h), "
+            notes.append(f"Shaded: {name} ({fmt_day(b0)} – {fmt_day(b1)}, {hrs:,.0f} h), "
                          "left out of the averages.")
         periods.append(dict(
-            label=label, start=t_start, end=end, t_end=t_end,
-            span=f"{t_start:%b %-d} – {end:%b %-d}" + (" so far" if end < t_end else ""),
+            label=label, end=end, t_end=t_end,
+            span=f"{fmt_day(t_start)} – {fmt_day(end)}" + (" so far" if end < t_end else ""),
             weeks=weeks, xlabels=xlabels, partial=partial,
             n_weeks=n_weeks, avg_weeks=avg_weeks, breaks=brk_info, notes=notes,
             total=sem["hours"].sum(), total_nb=sem_nb["hours"].sum(),
@@ -647,42 +592,6 @@ def build_report(df: pd.DataFrame, tz: str, cfg: dict | None, period: str):
     for p, pc, tc in zip(periods, p_colors, t_colors):
         p["p_colors"], p["t_colors"] = pc, tc
     return periods
-
-
-def period_slug(p) -> str:
-    return f"{p['start']:%Y-%m-%d}_" + re.sub(r"[^a-z0-9]+", "_", p["label"].lower()).strip("_")
-
-
-# --------------------------------------------------------------------------- #
-# PNG charts (--png)                                                          #
-# --------------------------------------------------------------------------- #
-def render_png(p: dict, plt, out: Path) -> Path:
-    label, weeks = p["label"], p["weeks"]
-    avg_title = "Average per week, excl. breaks" if p["breaks"] else "Average per week"
-    brks = [(name, b0, b1) for name, b0, b1, _ in p["breaks"]]
-    n_tag_panels = 1 if p["t_cols"] else 0
-    fig_w = max(15, 4.5 + 0.27 * len(weeks))   # widen for long periods
-    fig, axes = plt.subplots(1 + n_tag_panels, 2, figsize=(fig_w, 5.2 * (1 + n_tag_panels)),
-                             squeeze=False, gridspec_kw={"width_ratios": [(fig_w - 3.5) / 3.5, 1]})
-    stacked_weeks(axes[0, 0], fold_like(p["proj"], p["p_cols"]),
-                  f"{label} ({p['span']})  ·  hours per week by project  "
-                  f"({p['total']:,.0f} h over {p['n_weeks']:.1f} weeks)", p["p_colors"], p["xlabels"], brks)
-    average_bars(axes[0, 1], fold_like(p["proj_nb"], p["p_cols"]), p["p_colors"], p["avg_weeks"], avg_title)
-    notes = list(p["notes"])
-    if n_tag_panels:
-        stacked_weeks(axes[1, 0], fold_like(p["tag"], p["t_cols"]),
-                      f"{label}  ·  hours per week by tag  "
-                      f"(untagged time not shown: {p['untagged']:,.0f} h)", p["t_colors"], p["xlabels"], brks)
-        average_bars(axes[1, 1], fold_like(p["tag_nb"], p["t_cols"]), p["t_colors"], p["avg_weeks"], avg_title)
-        if p["multi_tag"]:
-            notes.append("An entry with several tags counts in full for each of them.")
-    axes[-1, 0].text(0, -0.2, "\n".join(notes), transform=axes[-1, 0].transAxes,
-                     fontsize=8, color=TEXT2, va="top")
-    fig.tight_layout()
-    path = out / f"weekly_{period_slug(p)}.png"
-    fig.savefig(path, dpi=150)
-    plt.close(fig)
-    return path
 
 
 # --------------------------------------------------------------------------- #
@@ -753,7 +662,7 @@ def write_dashboard(periods: list[dict], path: Path, info: dict) -> None:
             "daysTracked": int(p["days_tracked"]), "days": int(p["days"]),
             "untagged": _r(p["untagged"]), "multiTag": p["multi_tag"],
             "breaks": [{"name": name, "hours": _r(hrs),
-                        "dates": f"{b0:%b %-d} – {b1:%b %-d}",
+                        "dates": f"{fmt_day(b0)} – {fmt_day(b1)}",
                         "x0": _r((b0 - week0).days / 7 - 0.5),
                         "x1": _r(((b1 - week0).days + 1) / 7 - 0.5)}
                        for name, b0, b1, hrs in p["breaks"]],
@@ -776,14 +685,14 @@ def write_dashboard(periods: list[dict], path: Path, info: dict) -> None:
     data = {"periods": out, "comparison": comparison, "default": default, **info}
 
     blob = json.dumps(data, separators=(",", ":")).replace("</", "<\\/")
-    html = DASHBOARD_TEMPLATE.read_text()
+    html = DASHBOARD_TEMPLATE.read_text(encoding="utf-8")
     html = html.replace("__PLOTLY_JS__", get_plotlyjs(), 1)   # in <head>, before the data
     html = html.replace("__DASHBOARD_DATA__", blob, 1)
     path.write_text(html, encoding="utf-8")
 
 
 def analyze(df: pd.DataFrame, tz: str, out: Path, cfg: dict | None = None,
-            period: str = "quarter", png: bool = False, synced: str | None = None):
+            period: str = "quarter", synced: str | None = None):
     out.mkdir(parents=True, exist_ok=True)
     periods = build_report(df, tz, cfg, period)
 
@@ -801,20 +710,12 @@ def analyze(df: pd.DataFrame, tz: str, out: Path, cfg: dict | None = None,
 
     synced_txt = None
     if synced:
-        synced_txt = f"{pd.Timestamp(synced).tz_convert(tz):%b %-d, %Y %-I:%M %p}"
+        synced_txt = fmt_time(pd.Timestamp(synced).tz_convert(tz))
     write_dashboard(periods, out / "dashboard.html", {
-        "generated": f"{pd.Timestamp.now(tz=tz):%b %-d, %Y %-I:%M %p}",
+        "generated": fmt_time(pd.Timestamp.now(tz=tz)),
         "synced": synced_txt, "tz": tz, "entries": int(len(df)),
     })
     print(f"\nDashboard: {out / 'dashboard.html'}")
-
-    if png:
-        plt = setup_matplotlib()
-        for old in out.glob("weekly_*.png"):   # names depend on the periods; clear stale ones
-            old.unlink()
-        for p in periods:
-            render_png(p, plt, out)
-        print(f"PNG charts: {out}/weekly_*.png")
     print(f"Weekly numbers: {out / 'weekly_hours.csv'}")
 
 
@@ -840,8 +741,6 @@ def main():
     p.add_argument("--period", choices=sorted(PERIOD_FREQ), default="quarter",
                    help="calendar period for dates no term covers, or for everything when "
                         "there's no terms file (default: quarter)")
-    p.add_argument("--png", action="store_true",
-                   help="also write one PNG chart per period (needs matplotlib)")
     p.add_argument("--cache-dir", type=Path, default=HERE / "cache")
     p.add_argument("--out-dir", type=Path, default=HERE / "output")
     args = p.parse_args()
@@ -860,7 +759,7 @@ def main():
     meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
     tz = args.tz or meta.get("time_zone") or "UTC"
     analyze(df, tz, args.out_dir, load_terms_config(args.terms), args.period,
-            png=args.png, synced=meta.get("fetched_through"))
+            synced=meta.get("fetched_through"))
 
 
 if __name__ == "__main__":

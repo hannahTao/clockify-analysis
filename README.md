@@ -57,7 +57,6 @@ Then open `output/dashboard.html` in your browser. Rerun the script whenever you
 | `--refresh` | Ignore the cache and download the full history again |
 | `--period quarter\|month\|year` | Calendar period to chart by (default `quarter`) wherever no term is defined |
 | `--terms FILE` | JSON file of terms and breaks (default: `terms.json` next to the script, if it exists) |
-| `--png` | Also save one static PNG chart per period |
 | `--workspace NAME_OR_ID` | Analyze a different workspace than your active one. Remembered for later runs |
 | `--since YYYY-MM-DD` | On a full download, only fetch entries from this date |
 | `--overlap-days N` | On an incremental sync, re-fetch the last N days to pick up edits (default 7) |
@@ -83,7 +82,6 @@ Everything goes to `output/`:
 
 - `dashboard.html`: the dashboard. It's about 4 MB because the chart library ([Plotly](https://plotly.com/javascript/)) is embedded so it works offline.
 - `weekly_hours.csv`: hours for every period, week, project and tag behind the charts.
-- `weekly_<period start>_<period>.png` (with `--png`): one static figure per period, e.g. `weekly_2026-09-08_fall_2026.png`.
 
 The downloaded entries are cached in `cache/time_entries.parquet`. Load them with `pandas.read_parquet` for your own analysis.
 
